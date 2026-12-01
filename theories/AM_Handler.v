@@ -2,7 +2,7 @@ From RocqCandy Require Import All.
 From RocqJSON Require Import JSON.
 From CoplandSpec Require Import System_Types Interface.Interface.
 From CoplandManifestTools Require Import Manifest.
-From CVM Require Import Impl St Session_Config_Compiler AM_Manager.
+From CVM Require Import Impl St Session_Config_Compiler AM_Manager Sidecar.
 From EasyBakeCakeML Require Import CakeML_Stdlib.All.
 
 Local Open Scope string_scope.
@@ -48,6 +48,8 @@ Definition handle_AM_request
   if (dec_eq action_str STR_RUN) then
     (* Run the protocol *)
     '(mkPRReq att_sess req_plc init_ev term) <- from_JSON jsreq ;;
+    (* A caller may not retype or re-dual a side-car ASP (Sidecar.v). *)
+    _ <- check_sidecar_context (ats_context att_sess) ;;
     (* Warn if the term contains bpar but no cvm_binary was provided.
        The CVM_Config monad reader carries cvm_binary to start_par_subprocess;
        no startup file is written (Option B). *)
@@ -62,7 +64,7 @@ Definition handle_AM_request
         end
       else tt
     in
-    let sc  := session_config_compiler conf att_sess in
+    let sc  := session_config_compiler conf att_sess term in
     let cfg := mk_cvm_cfg sc
                  (am_manager_asp_bin conf)
                  (match cvm_binary_opt with Some b => b | None => "" end)

@@ -6,13 +6,55 @@
 
 structure Sidecar_Axioms = struct
 
+  (* Lexicographic comparison on codepoints; CakeML's basis comparison is
+     not relied on so the order is pinned here. *)
+  fun str_lt (a : string) (b : string) =
+    let
+      fun go l1 l2 =
+        case (l1, l2) of
+          ([], []) => False
+        | ([], _)  => True
+        | (_, [])  => False
+        | (c1 :: r1, c2 :: r2) =>
+            if Char.ord c1 < Char.ord c2 then True
+            else if Char.ord c1 > Char.ord c2 then False
+            else go r1 r2
+    in
+      go (String.explode a) (String.explode b)
+    end
+
  (** val sidecar_sha256_file :
      System_Types.coq_FS_Location -> (BS.coq_BS, string) ResultMonad.coq_Result **)
-
   val sidecar_sha256_file : (string -> (string, string) ResultMonad.coq_Result) =
     (fn path =>
       (ResultMonad.Coq_res (HashFFI.c_sha256_file path))
       handle HashFFI.Exception e => ResultMonad.Coq_err e
            | _ => ResultMonad.Coq_err ("sidecar_sha256_file: unknown error hashing " ^ path))
+
+ (** val sidecar_sha256_string : string -> BS.coq_BS **)
+  val sidecar_sha256_string : (string -> string) =
+    (fn s => HashFFI.c_sha256_bytes s)
+
+ (** val sidecar_sha256_rawev :
+     Term_Defs_Core.coq_RawEv -> (BS.coq_BS, string) ResultMonad.coq_Result **)
+  val sidecar_sha256_rawev : (string list -> (string, string) ResultMonad.coq_Result) =
+    (fn l =>
+      (ResultMonad.Coq_res (HashFFI.c_sha256_b64list (String.concatWith "\n" l)))
+      handle HashFFI.Exception e => ResultMonad.Coq_err e
+           | _ => ResultMonad.Coq_err "sidecar_sha256_rawev: unknown error")
+
+ (** val sidecar_sha256_self : unit -> (BS.coq_BS, string) ResultMonad.coq_Result **)
+  val sidecar_sha256_self : (unit -> (string, string) ResultMonad.coq_Result) =
+    (fn _ =>
+      (ResultMonad.Coq_res (HashFFI.c_sha256_self ()))
+      handle HashFFI.Exception e => ResultMonad.Coq_err e
+           | _ => ResultMonad.Coq_err "sidecar_sha256_self: unknown error")
+
+ (** val sidecar_b64_encode : string -> BS.coq_BS **)
+  val sidecar_b64_encode : (string -> string) =
+    (fn s => HashFFI.c_b64_encode s)
+
+ (** val sidecar_string_ltb : string -> string -> bool **)
+  val sidecar_string_ltb : (string -> string -> bool) = str_lt
 
 end

@@ -1,6 +1,6 @@
 # CVM self-certification: side-car protocols and side-car ASPs
 
-**Status: planning, 2026-12-01. Phase 1 spike passed 2026-12-01 (section 11).**
+**Status: phases 1 and 2 implemented 2026-12-01 (section 11); phase 3 next.**
 
 ## 1. Goal
 
@@ -75,17 +75,26 @@ Two consequences shape the design:
 
 All ids carry the reserved prefix `cvm:`. The dispatcher serves them before
 consulting the manifest, so they need no `asps` entry and no file under
-`asp_bin`. Their evidence types come from a fixed built-in `GlobalContext`
-fragment that `session_config_compiler` merges into every session (phase 2;
-the spike puts the type in the test session by hand).
+`asp_bin`. Their evidence types and appraisal duals come from a fixed
+built-in `GlobalContext` fragment (`sidecar_asp_types`,
+`sidecar_asp_comps`) that `session_config_compiler` prepends to every
+session's context after stripping any `cvm:` entries the caller sent.
+
+**Conflict rule** (`check_sidecar_context`, run by `handle_AM_request`
+before anything executes): a caller may repeat a built-in entry verbatim,
+but a `cvm:` id typed differently, given a different dual, or unknown to
+this release rejects the request. Subprocess CVMs for `bpar` branches
+receive the merged context and pass the check, since it equals their own
+built-ins. Across CVMs the prefix is a convention until copland-spec and
+rust-am-lib document it (phase 3 follow-up).
 
 | id | evidence | type | implementation |
 |---|---|---|---|
 | `cvm:hashfile` | sha256 of the file at `filepath` (absolute) | EXTEND 1 | CakeML over a vendored `sha256.c`, read in chunks |
 | `cvm:hashbytes` | sha256 over the incoming RawEv, concatenated in order (as `hashevidence`) | EXTEND 1 | same FFI |
-| `cvm:input` | sha256 of the CVM's own serialisation of one parsed input: `manifest`, `session`, `term` or `policy` (arg `input`) | EXTEND 1 | Rocq: `to_string (to_JSON x)` from the dispatcher closure and the request; hashing by FFI |
+| `cvm:input` | sha256 of the CVM's own serialisation of one parsed input: `manifest`, `session` or `term` (arg `input`; policy is part of the manifest) | EXTEND 1 | Rocq: `to_string (canonical_json (to_JSON x))` from the dispatcher closure and the request term; hashing by FFI |
 | `cvm:self` | sha256 of the running executable | EXTEND 1 | FFI: `/proc/self/exe` on Linux, `_NSGetExecutablePath` on macOS |
-| `cvm:version` | the release string (`meta.yml` version) and, when available, the git describe baked at build time | EXTEND 1 | Rocq constant |
+| `cvm:version` | the release string (`CVM_VERSION` in `Sidecar.v`, kept in step with `meta.yml`), base64 like every slot | EXTEND 1 | Rocq constant |
 
 Digests are emitted base64-encoded, 32 bytes, the asp-libs convention, so
 `goldenbytes_appr` and the summarizer treat them like any `hashfile`
@@ -157,10 +166,11 @@ canonical form rather than a general one:
   differently;
 - `JSON_to_string` does not escape string contents.
 
-Decision for phase 2: sort map keys before printing in the side-car path
-only (a local function over the parsed `Map`, no change to RocqJSON), and
-document that `cvm:input` digests compare only with other `cvm:input`
-digests. Callers that want a config fingerprint obtain it by a `SELFCERT`
+Implemented in phase 2 as `canonical_json` in `Sidecar.v`: object keys are
+sorted (codepoint order, via an axiomatised string comparison realised in
+CakeML) at every level; arrays keep their order. Applied in the side-car
+path only, no change to RocqJSON. `cvm:input` digests compare only with
+other `cvm:input` digests. Callers that want a config fingerprint obtain it by a `SELFCERT`
 run over that config with empty evidence, never by reproducing the printer.
 
 ## 8. Phases
@@ -230,3 +240,18 @@ run over that config with empty evidence, never by reproducing the printer.
   `filepath`, unknown `cvm:` id) fail closed with `dispatch_error`.
   Observed: base64 digests land in RawEv identical to `hashfile`'s, so
   `goldenbytes_appr` needs no change for side-car slots.
+- 2026-12-01: **phase 2 landed** (commit on `feature/sidecar-self-cert`).
+  All five side-car ASPs; `canonical_json`; built-in typing fragment merged
+  by `session_config_compiler` (which now takes the request term so
+  `cvm:input term` can digest it); `check_sidecar_context` in
+  `handle_AM_request`. FFI: `sha256_bytes`, `sha256_b64list`,
+  `sha256_self` (`_NSGetExecutablePath` / `/proc/self/exe`), `b64_encode`.
+  `test/sidecar_asps.py` (19 checks) passes: no `cvm:` typing needed from
+  the caller; `cvm:hashfile` and `cvm:self` equal `hashfile` and sha256 of
+  the binary; `cvm:hashbytes` equals `hashevidence` on the same input;
+  `cvm:version` decodes to `0.6.0`; `cvm:input` deterministic, invariant
+  under session key reordering, sensitive to the term; conflict rule
+  accepts verbatim repeats and rejects retyping, re-dualing and unknown
+  ids. Regression: the cvm-mcp `bpar_dual_hashfile` protocol (two
+  subprocess CVMs) still runs. Dropped `policy` as a `cvm:input` choice: it
+  is inside the manifest.

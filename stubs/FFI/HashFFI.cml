@@ -1,33 +1,59 @@
 (* deps: $FFI.FFI #FFI.hash_ffi #FFI.sha256 *)
 
-(* Hashing FFI for CVM side-car ASPs (see docs/self_certification_plan.md). *)
+(* Hashing FFI for CVM side-car ASPs (see docs/self_certification_plan.md).
+   Every digest comes back as its 44-character base64 form, the asp-libs
+   RawEv convention. *)
 
 structure HashFFI = struct
   exception Exception string
 
   local
-    fun ffi_sha256_file x y = #(sha256_file) x y
-  in
+    fun ffi_sha256_file    x y = #(sha256_file)    x y
+    fun ffi_sha256_bytes   x y = #(sha256_bytes)   x y
+    fun ffi_sha256_b64list x y = #(sha256_b64list) x y
+    fun ffi_sha256_self    x y = #(sha256_self)    x y
+    fun ffi_b64_encode     x y = #(b64_encode)     x y
 
-    (**
-     * c_sha256_file: sha256 of the file at an absolute path, returned as
-     * the 44-character base64 digest (the asp-libs RawEv convention).
-     *
-     * FFI response (45 bytes):
-     *   [ Status : 1 byte ; Digest_b64 : 44 bytes ]
-     *)
-    fun c_sha256_file (path : string) =
-      let val resp   = FFI.call ffi_sha256_file 45 (BString.fromString path)
+    (* All digest FFIs answer [ Status : 1 byte ; Digest_b64 : 44 bytes ]. *)
+    fun digest_call name ffi (input : string) =
+      let val resp   = FFI.call ffi 45 (BString.fromString input)
           val status = BString.hd resp
       in
         if status <> FFI.success
-        then raise (Exception ("c_sha256_file failed with status "
-                               ^ Int.toString (Word8.toInt status)
-                               ^ " for path: " ^ path))
+        then raise (Exception (name ^ " failed with status "
+                               ^ Int.toString (Word8.toInt status)))
         else BString.toString (BString.tl resp)
       end
-      handle Exception e => raise (Exception e)
-           | _ => raise (Exception ("Unknown error thrown from c_sha256_file for path: " ^ path))
+  in
+
+    (* sha256 of the file at an absolute path. *)
+    fun c_sha256_file (path : string) =
+      digest_call ("c_sha256_file(" ^ path ^ ")") ffi_sha256_file path
+
+    (* sha256 of the bytes of a string. *)
+    fun c_sha256_bytes (s : string) =
+      digest_call "c_sha256_bytes" ffi_sha256_bytes s
+
+    (* sha256 over newline-separated base64 entries, each decoded first. *)
+    fun c_sha256_b64list (s : string) =
+      digest_call "c_sha256_b64list" ffi_sha256_b64list s
+
+    (* sha256 of the running executable. *)
+    fun c_sha256_self () =
+      digest_call "c_sha256_self" ffi_sha256_self "\000\000\000\000"
+
+    (* base64 of the bytes of a string. *)
+    fun c_b64_encode (s : string) =
+      let val n      = String.size s
+          val outlen = 4 * ((n + 2) div 3)
+          val resp   = FFI.call ffi_b64_encode (1 + outlen) (BString.fromString s)
+          val status = BString.hd resp
+      in
+        if status <> FFI.success
+        then raise (Exception ("c_b64_encode failed with status "
+                               ^ Int.toString (Word8.toInt status)))
+        else BString.toString (BString.tl resp)
+      end
 
   end
 end
