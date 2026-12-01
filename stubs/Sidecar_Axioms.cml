@@ -1,0 +1,18 @@
+(* deps: ResultMonad $FFI.HashFFI *)
+
+(* Realisation of the side-car ASP primitives declared in
+   theories/Sidecar_Axioms.v.  These stay below the verification boundary:
+   the proofs quantify over an abstract asp_cb and never see them. *)
+
+structure Sidecar_Axioms = struct
+
+ (** val sidecar_sha256_file :
+     System_Types.coq_FS_Location -> (BS.coq_BS, string) ResultMonad.coq_Result **)
+
+  val sidecar_sha256_file : (string -> (string, string) ResultMonad.coq_Result) =
+    (fn path =>
+      (ResultMonad.Coq_res (HashFFI.c_sha256_file path))
+      handle HashFFI.Exception e => ResultMonad.Coq_err e
+           | _ => ResultMonad.Coq_err ("sidecar_sha256_file: unknown error hashing " ^ path))
+
+end

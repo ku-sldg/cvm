@@ -1,10 +1,13 @@
 From RocqCandy Require Import All.
 From CoplandSpec Require Import Term_Defs Attestation_Session Interface.Interface.
 From CoplandManifestTools Require Import Manifest.
-From CVM Require Import IO_Utils AM_Manager.
+From CVM Require Import IO_Utils AM_Manager Sidecar.
 
 Definition generate_ASP_dispatcher' (am : Manifest) (ats : Attestation_Session) (aspBin : FS_Location) (par : ASP_PARAMS) (rawEv : RawEv) : Result RawEv DispatcherErrors :=
   let (aspid, args) := par in
+  (* Side-car ASPs (reserved prefix "cvm:") are served by the CVM itself,
+     before the manifest is consulted, so a manifest cannot shadow one. *)
+  if is_sidecar_asp aspid then sidecar_dispatch par rawEv else
   let asps := am.(asps) in
   let asp_map := am.(ASP_Mapping) in
     (* check is the ASPID is available *) 

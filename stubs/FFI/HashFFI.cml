@@ -1,0 +1,33 @@
+(* deps: $FFI.FFI #FFI.hash_ffi #FFI.sha256 *)
+
+(* Hashing FFI for CVM side-car ASPs (see docs/self_certification_plan.md). *)
+
+structure HashFFI = struct
+  exception Exception string
+
+  local
+    fun ffi_sha256_file x y = #(sha256_file) x y
+  in
+
+    (**
+     * c_sha256_file: sha256 of the file at an absolute path, returned as
+     * the 44-character base64 digest (the asp-libs RawEv convention).
+     *
+     * FFI response (45 bytes):
+     *   [ Status : 1 byte ; Digest_b64 : 44 bytes ]
+     *)
+    fun c_sha256_file (path : string) =
+      let val resp   = FFI.call ffi_sha256_file 45 (BString.fromString path)
+          val status = BString.hd resp
+      in
+        if status <> FFI.success
+        then raise (Exception ("c_sha256_file failed with status "
+                               ^ Int.toString (Word8.toInt status)
+                               ^ " for path: " ^ path))
+        else BString.toString (BString.tl resp)
+      end
+      handle Exception e => raise (Exception e)
+           | _ => raise (Exception ("Unknown error thrown from c_sha256_file for path: " ^ path))
+
+  end
+end
