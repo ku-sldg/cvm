@@ -1,6 +1,6 @@
 # CVM self-certification: side-car protocols and side-car ASPs
 
-**Status: phases 1–3 implemented 2026-12-01 (section 11); phase 4 (pybb and the ledger) next.**
+**Status: phases 1–4 implemented 2026-12-01 (section 11); phase 5 items remain.**
 
 ## 1. Goal
 
@@ -319,3 +319,12 @@ run over that config with empty evidence, never by reproducing the printer.
   unchanged; manifest ASP without a binary and manifest without `sig` fail
   closed. Regression: phase 2 tests pass; the cvm-mcp `bpar_dual_hashfile`
   protocol runs as `RUN` (3 slots) and `RUN_CERTIFIED` (10 slots).
+- 2026-12-01: **phase 4 landed in pybb** (ledger plan section T): every run
+  `RUN_CERTIFIED` by policy; `cert` bundles via `SELFCERT`, keyed by the
+  package's sha256 (no nonce); `CERT`/`PROTOCOL` re-cut from the archived
+  `PAYLOAD`; the live appraisal judges the six slots with goldens from the
+  blessed and registered cert bundles. Two findings for this doc: (1)
+  `cvm:stack` is per manifest, so a caller whose manifests differ per
+  protocol gets a stack digest per protocol and must bless per protocol;
+  (2) a certified run of a term that ends in its own `SIG` yields two
+  `sig_appr` verdicts (outer and inner), which readers should expect.
