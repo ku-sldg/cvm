@@ -268,6 +268,12 @@ run over that config with empty evidence, never by reproducing the printer.
   git describe injected at `dune build`? The former is reproducible from
   the opam package; the latter distinguishes development builds.
 - Where the action strings live (CVM-local now; copland-spec later).
+- The JSON decoder for constructor objects (`Term`, `ASP`, `EvidenceT`) is
+  sensitive to key order: a term re-serialised with sorted keys fails with
+  "Wrong number of arguments" (found 2026-12-01 while reproducing a
+  certification from archived canonical JSON). Callers must send terms with
+  the constructor key first; a key-order-insensitive decoder in RocqJSON /
+  copland-spec would remove the trap and is a phase 5 item.
 - Shared libraries an ASP loads at run time are not measured
   (`libSystem`, OpenSSL for `sig` on macOS). Options: measure resolved
   dependencies per platform, or require statically linked ASP builds in
