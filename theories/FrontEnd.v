@@ -1,4 +1,4 @@
-From CVM Require Import Impl Session_Config_Compiler AM_Handler AM_Manager.
+From CVM Require Import Impl Session_Config_Compiler AM_Handler AM_Manager Sidecar.
 From CoplandManifestTools Require Import Manifest.
 From CLITools Require Import CLI_Tools.
 From RocqLogging Require Import Logging.
@@ -172,6 +172,10 @@ Definition cvm_front_end : unit :=
    * the process uses normal CLI mode and never reads stdin, so an
    * ordinary interactive invocation cannot block on the terminal.
    * ------------------------------------------------------------------ *)
+  (* --sidecar_catalog: print what this release can certify and exit. *)
+  if args_has_flag "--sidecar_catalog" comargs then
+    TextIO.printLn (to_string sidecar_catalog_json)
+  else
   if args_has_flag "--stdin" comargs then
     (* Stdin mode: the subprocess CVM receives a single inline bundle JSON
        on stdin, containing all config it needs plus the ProtocolRunRequest.

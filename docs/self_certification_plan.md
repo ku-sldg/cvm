@@ -1,6 +1,6 @@
 # CVM self-certification: side-car protocols and side-car ASPs
 
-**Status: phases 1 and 2 implemented 2026-12-01 (section 11); phase 3 next.**
+**Status: phases 1–3 implemented 2026-12-01 (section 11); phase 4 (pybb and the ledger) next.**
 
 ## 1. Goal
 
@@ -105,54 +105,81 @@ side-car `cvm:goldenbytes_appr` is phase 5.
 Errors (missing file, unreadable executable, unknown `input`) surface as
 `dispatch_error (Runtime msg)`, failing the run closed.
 
-## 5. The self-certification protocol
+## 5. The hybrid: two actions, one branch
 
-Generated inside the CVM from what it parsed, in `Sidecar.v`:
-
-```
-self_cert_term (conf : AM_Manager_Config) (ats : Attestation_Session) (t : Term) : Term :=
-  lseq
-    (bseq both_paths
-       (lseq (asp cvm:version)
-       (lseq (asp cvm:self)
-       (lseq (asp cvm:input manifest)
-       (lseq (asp cvm:input session)
-             (asp cvm:input term)))))
-       (lseq (cvm:hashfile a_1) (lseq … (cvm:hashfile a_n)) (asp cvm:hashbytes)))
-    SIG
-```
-
-`a_1 … a_n` are the manifest's `asps` sorted by id (codepoint order), each
-resolved to a path the way the dispatcher resolves it. `cvm:hashbytes`
-folds the ASP digests into one stack fingerprint comparable across
-installations whose binaries are byte-identical; the per-ASP digests stay
-beside it. `SIG` is the external signer. RawEv, outermost first:
+A verifier asks two different questions. *What is this platform's stack?*
+needs a digest of every ASP binary, rarely. *Did this run use that stack
+and these inputs?* must be answered for every run, and is only convincing
+when measuring and running happen in the same process. The design serves
+each with its own action, sharing one six-slot **certification branch**:
 
 ```
-[ sig, version, self, h_manifest, h_session, h_term, h_a1 … h_an, H_asps ]
+BRANCH  (execution order)  cvm:version, cvm:self, cvm:input manifest,
+                           cvm:input session, cvm:input term, cvm:stack
+        RawEv, outermost first:
+        [ stack, in:term, in:session, in:manifest, self, version ]
 ```
 
-The exact shape (nesting of the `bseq`, whether `cvm:self` joins the fold)
-is settled in phase 3 against the summarizer; the invariant is that every
-slot is a CVM digest and the caller never recomputes one.
+- **`SELFCERT`** runs `lseq (lseq DETAIL BRANCH) SIG` and executes nothing
+  of the caller's. `DETAIL` is one `cvm:hashfile` per manifest ASP, executed
+  in descending id order so the digests land ascending in RawEv, preceded
+  by `cvm:hashfile` over `--cvm_binary` when given (so a reader can compare
+  the binary spawned for `bpar` with `cvm:self`). The caller's term is only
+  digested. Initial evidence is ignored: the package is a pure function of
+  the installation and inputs.
+- **`RUN_CERTIFIED`** runs `lseq (bseq right_path BRANCH T) SIG`: the
+  branch receives empty evidence, T receives the request's evidence, one
+  signature covers both. T is never inspected or edited; its evidence is
+  byte for byte what a plain `RUN` returns.
+- **`cvm:stack`** (sixth side-car ASP, argless) resolves the manifest's
+  `asps` exactly as the dispatcher does (`resolve_asp_location`, shared),
+  hashes each binary, and emits sha256 over the digests in ascending id
+  order. It appears in both actions, so a certified run links to a
+  `SELFCERT` package by one digest equality, and a reader can recompute it
+  from the detailed package's per-ASP slots.
+
+The glue is six equalities between a run's branch and a blessed `SELFCERT`
+package: version, self, stack, and the three input digests. All CVM
+digests, compared digest to digest or judged by `goldenbytes_appr` with
+the blessed slots injected as goldens.
+
+Side-car ASPs are ordinary ASPs, so a caller may still place `cvm:self` or
+`cvm:stack` in any `RUN` term of its own. That is a measurement, not the
+certified path: only the CVM-built wrapper digests exactly the caller's
+term and has a shape fixed by the release.
 
 ## 6. External interface
 
-- **Request action `SELFCERT`**, beside `RUN`, `NEGOTIATE`, `APPSUMM`. The
-  request body is a `ProtocolRunRequest`; its term is the term being
-  certified (the one a following `RUN` would carry), its evidence is the
-  initial evidence for the side-car protocol (normally empty). The response
-  is an ordinary `ProtocolRunResponse`, so the summarizer, pybb's readers
-  and the dashboard parse it unchanged. The action string is defined in
-  the CVM (`AM_Handler.v`) to avoid a copland-spec release for the spike;
-  moving it to `Interface_String_Vars.v` is a one-line follow-up.
-- **CLI flag `--self_certify`**: same as the action, for callers that
-  drive the CVM by command line.
-- **Catalog**: `--sidecar_catalog` prints the release's side-car ASP ids,
-  their types and the self-certification term shape as JSON, so a caller
-  can record what the release is able to certify.
-- Subprocess CVMs (`--stdin`, bpar branches) never self-certify; the
-  parent did.
+- **Actions** `SELFCERT` and `RUN_CERTIFIED`, beside `RUN`. The body is a
+  `ProtocolRunRequest`; the client changes one string. A CVM without the
+  feature answers "Invalid request action", so asking an old release for
+  certification fails closed rather than silently returning a plain run.
+  The strings are defined in the CVM (`Sidecar.v`); moving them to
+  copland-spec, and documenting the `cvm:` reservation for rust-am-lib,
+  is a follow-up once the design settles.
+- **Response** `CertifiedRunResponse` (CVM-local record, `AM_Handler.v`):
+
+  ```json
+  {"TYPE": "RESPONSE", "ACTION": "RUN_CERTIFIED", "SUCCESS": true,
+   "PAYLOAD":  [whole RawEv, whole EvidenceT],
+   "CERT":     [branch slots, branch EvidenceT],
+   "PROTOCOL": [T's slots, T's EvidenceT]}
+  ```
+
+  All three are `Evidence`. `PAYLOAD` is what ran and was signed; a
+  verifier checks the signature there. `CERT` and `PROTOCOL` are cut from
+  it inside the CVM with `et_size` and `peel_n_rawev`, the functions
+  `Verification.v` has lemmas about, so no client counts slots. Neither
+  view carries the signature or the split: they are conveniences, and
+  `CERT ++ PROTOCOL` equals `PAYLOAD` after slot 0. For `SELFCERT`,
+  `PROTOCOL` is empty evidence and `CERT` is everything under the
+  signature. A plain `RUN` returns `ProtocolRunResponse` unchanged, with no
+  `CERT` key. Old clients parse `SUCCESS` and `PAYLOAD` and ignore the rest.
+- **`--sidecar_catalog`** prints the release version, the side-car ASPs
+  with types and duals, the two actions, the branch's execution order and
+  the RawEv layout, as JSON. It needs no manifest.
+- Subprocess CVMs (`--stdin`, bpar branches) run subterms and never wrap.
+- `sig` must be in the manifest and typed in the session; both actions sign.
 
 ## 7. Canonical form
 
@@ -183,24 +210,31 @@ run over that config with empty evidence, never by reproducing the printer.
 2. **Side-car set and typing**: `cvm:hashbytes`, `cvm:input`, `cvm:self`,
    `cvm:version`; the built-in `GlobalContext` fragment merged by
    `session_config_compiler`; sorted-map printing for `cvm:input`.
-3. **Protocol and interface**: `self_cert_term`, the `SELFCERT` action,
-   `--self_certify`, `--sidecar_catalog`; shape fixed against the
-   summarizer; a release checklist item for the catalog.
-4. **pybb and the ledger**: `measure stack` and config bundles become
-   `SELFCERT` runs; the claim branch's five `hashfile` files are replaced
-   by `cvm:input` and `cvm:self` slots; `stack_files` enumeration is
-   retired; ledger plan section T records the schema changes; cvm-mcp gets
-   a "Self-certify" action and shows the catalog.
-5. **Later**: opt-in nesting of the self-cert branch into `RUN` evidence
-   (left-most branch, `bseq right_path`, the shape pybb already steps
-   over); side-car `sig` via libcrypto or a TPM; side-car appraisal duals;
-   a `cvm:env` ASP for environment variables that ASP args name.
+3. **Protocol and interface** (landed): `cvm:stack`; `sidecar_branch_term`,
+   `selfcert_term`, `certified_term`; the `SELFCERT` and `RUN_CERTIFIED`
+   actions with `CertifiedRunResponse` and the CVM-side split;
+   `--sidecar_catalog`. (`--self_certify` dropped: every client builds
+   request JSON, so the action suffices.)
+4. **pybb and the ledger**: every run request becomes `RUN_CERTIFIED`;
+   `measure stack` and config bundles become `SELFCERT`; the five `claim:`
+   files, the fixed-point term generation and `stack_files` are retired;
+   readers take `CERT`/`PROTOCOL` from the response instead of stepping
+   over a prefix; goldens for a run's branch come from the blessed
+   `SELFCERT` package; ledger plan section T records the schema changes;
+   cvm-mcp gets a "Self-certify" action and shows the catalog.
+5. **Later**: side-car `sig` via libcrypto or a TPM; side-car appraisal
+   duals; a `cvm:env` ASP for environment variables that ASP args name;
+   `session_config_decompiler` stripping `cvm:` entries so a remote
+   certified run digests the same session the local caller sent; the
+   verified check in copland-evidence-tools that `CERT ++ PROTOCOL`
+   recomposes `PAYLOAD`; moving the action strings to copland-spec.
 
 ## 9. Decisions
 
-1. *2026-12-01:* separate `SELFCERT` action first; nesting into `RUN` is
-   opt-in and later. Reason: it keeps every existing reader correct and
-   the request/response contract unchanged.
+1. *2026-12-01, revised the same day:* the hybrid of section 5. A
+   separate `SELFCERT` alone was weaker than pybb's in-run claim branch
+   (two processes, two moments), so nesting moved into phase 3 as
+   `RUN_CERTIFIED`, opt-in by action. A plain `RUN` is unchanged.
 2. *2026-12-01:* hashing by a vendored public-domain `sha256.c` under
    `stubs/FFI`, not libcrypto. Reason: no new opam or system dependency;
    the crypto surface inside the CVM stays one function.
@@ -212,17 +246,32 @@ run over that config with empty evidence, never by reproducing the printer.
 5. *2026-12-01:* side-car ids are reserved by prefix `cvm:`; the
    dispatcher serves them before the manifest check, so a manifest cannot
    shadow one with a file.
+6. *2026-12-01:* the CVM builds the wrapper term, never the client. The
+   branch then digests exactly the caller's term and has a release-fixed
+   shape; a distinct action fails closed on older CVMs.
+7. *2026-12-01:* the response carries `PAYLOAD` plus the `CERT` and
+   `PROTOCOL` views, split inside the CVM. Alternatives weighed: a
+   client-side splitter (per-language, unverified, breaks on a new slot)
+   and two independently signed packages (nothing pairs them). Cost
+   accepted: T's evidence appears twice; `PROTOCOL` can be dropped and
+   documented as the suffix if size shows up.
+8. *2026-12-01:* `SELFCERT` is a single chain (detail beneath the branch),
+   not `bseq both_paths`, so `CERT` begins identically in both actions.
+9. *2026-12-01:* `cvm:stack` measures the manifest's declared ASPs, not
+   only those a term uses; a listed ASP without a binary fails closed.
 
 ## 10. Open questions
 
-- Should `cvm:self` be inside the `cvm:hashbytes` fold (one fingerprint for
-  the whole stack) or beside it (ASPs fingerprint independently of the CVM
-  release)? Leaning beside: a CVM upgrade then leaves the ASP fingerprint
-  comparable.
+- *Resolved:* `cvm:self` is beside the stack digest, not inside it, so a
+  CVM upgrade leaves the ASP fingerprint comparable.
 - Build-time identity for `cvm:version`: `meta.yml` version alone, or a
   git describe injected at `dune build`? The former is reproducible from
   the opam package; the latter distinguishes development builds.
-- Where the action string lives (CVM-local vs copland-spec).
+- Where the action strings live (CVM-local now; copland-spec later).
+- Shared libraries an ASP loads at run time are not measured
+  (`libSystem`, OpenSSL for `sig` on macOS). Options: measure resolved
+  dependencies per platform, or require statically linked ASP builds in
+  asp-libs. Recorded as a limit.
 
 ## 11. Spike log
 
@@ -255,3 +304,18 @@ run over that config with empty evidence, never by reproducing the printer.
   ids. Regression: the cvm-mcp `bpar_dual_hashfile` protocol (two
   subprocess CVMs) still runs. Dropped `policy` as a `cvm:input` choice: it
   is inside the manifest.
+- 2026-12-01: **phase 3 landed.** `cvm:stack` and `resolve_asp_location`
+  (now also used by the external dispatcher path); `sidecar_branch_term`,
+  `selfcert_term`, `certified_term`; `handle_certified` with
+  `split_selfcert`/`split_certified_run` and `CertifiedRunResponse`;
+  `--sidecar_catalog`. `test/sidecar_certified.py` (31 checks) passes:
+  catalog; SELFCERT CERT = six-slot branch then per-ASP digests ascending
+  then `--cvm_binary`, each equal to an independent sha256, `cvm:stack` =
+  sha256 of the ascending digests, `PAYLOAD = [sig] ++ CERT`; RUN_CERTIFIED
+  `PROTOCOL` equals a plain `RUN` byte for byte, its six slots equal the
+  SELFCERT prefix, `PAYLOAD = [sig] ++ CERT ++ PROTOCOL` with type
+  `asp_evt sig (split_evt …)`, and OpenSSL verifies the outer signature
+  over `CERT ++ PROTOCOL` with the asp-libs public key; plain `RUN`
+  unchanged; manifest ASP without a binary and manifest without `sig` fail
+  closed. Regression: phase 2 tests pass; the cvm-mcp `bpar_dual_hashfile`
+  protocol runs as `RUN` (3 slots) and `RUN_CERTIFIED` (10 slots).

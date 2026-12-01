@@ -7,22 +7,18 @@ Definition generate_ASP_dispatcher' (am : Manifest) (ats : Attestation_Session) 
   let (aspid, args) := par in
   (* Side-car ASPs (reserved prefix "cvm:") are served by the CVM itself,
      before the manifest is consulted, so a manifest cannot shadow one. *)
-  if is_sidecar_asp aspid then sidecar_dispatch am ats t par rawEv else
+  if is_sidecar_asp aspid then sidecar_dispatch am ats aspBin t par rawEv else
   let asps := am.(asps) in
-  let asp_map := am.(ASP_Mapping) in
     (* check is the ASPID is available *) 
     if (in_dec_set aspid asps)
     then 
-      let conc_asp_loc := 
-        match asp_map ![ aspid ] with
-        | Some conc_asp_loc => conc_asp_loc
-        (* If we dont find a translation, assume its the same name*)
-        | None => (aspid_to_fs_location aspid)
-        end 
-      in
+      (* Resolved by the same function cvm:stack measures with (Sidecar.v). *)
+      let asp_path := resolve_asp_location am aspBin aspid in
         let asp_req := (mkASPRReq aspid args rawEv) in
         let js_req := to_JSON asp_req in
-        let resp_res := make_JSON_FS_Location_Request aspBin conc_asp_loc js_req in
+        let resp_res :=
+          (resstr <- make_fs_request asp_path (to_string js_req) ;;
+           from_string resstr) in
         match resp_res with
         | res js_resp =>
             match from_JSON js_resp with

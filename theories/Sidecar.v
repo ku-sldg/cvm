@@ -9,7 +9,7 @@ From RocqCandy Require Import All.
 From RocqJSON Require Import JSON.
 From CoplandSpec Require Import Term_Defs Attestation_Session Interface.Interface.
 From CoplandManifestTools Require Import Manifest.
-From CVM Require Import Sidecar_Axioms.
+From CVM Require Import Sidecar_Axioms IO_Utils.
 
 Local Open Scope string_scope.
 Local Open Scope map_scope.
@@ -24,6 +24,11 @@ Definition SIDECAR_HASHBYTES : ASP_ID := "cvm:hashbytes".
 Definition SIDECAR_INPUT     : ASP_ID := "cvm:input".
 Definition SIDECAR_SELF      : ASP_ID := "cvm:self".
 Definition SIDECAR_VERSION   : ASP_ID := "cvm:version".
+Definition SIDECAR_STACK     : ASP_ID := "cvm:stack".
+
+(** Request actions that certify (served by AM_Handler). *)
+Definition STR_SELFCERT      : string := "SELFCERT".
+Definition STR_RUN_CERTIFIED : string := "RUN_CERTIFIED".
 
 Definition SIDECAR_ARG_FILEPATH : string := "filepath".
 Definition SIDECAR_ARG_INPUT    : string := "input".
@@ -101,12 +106,58 @@ Definition sidecar_input_digest (am : Manifest) (ats : Attestation_Session)
   js <- sidecar_input_json am ats t which ;;
   res (sidecar_sha256_string (to_string (canonical_json js))).
 
+(** * The stack: the manifest's ASPs, resolved as the dispatcher resolves them
+
+    Membership is the manifest's [asps]; a path is [ASP_Mapping] when
+    present, else [asp_bin/<id>].  The dispatcher uses this same function,
+    so the binary measured is the binary executed. *)
+Definition resolve_asp_location (am : Manifest) (aspBin : FS_Location)
+    (aspid : ASP_ID) : FS_Location :=
+  let rel := match (ASP_Mapping am) ![ aspid ] with
+             | Some loc => loc
+             | None => aspid_to_fs_location aspid
+             end in
+  fs_location_join aspBin rel.
+
+Fixpoint insert_str (x : string) (l : list string) : list string :=
+  match l with
+  | [] => [x]
+  | y :: rest => if sidecar_string_ltb x y then x :: y :: rest else y :: insert_str x rest
+  end.
+
+Fixpoint sort_strings (l : list string) : list string :=
+  match l with
+  | [] => []
+  | x :: rest => insert_str x (sort_strings rest)
+  end.
+
+(** Resolved paths of the manifest's ASPs in ascending id order. *)
+Definition sidecar_stack_paths (am : Manifest) (aspBin : FS_Location) : list FS_Location :=
+  map (resolve_asp_location am aspBin) (sort_strings (asps am)).
+
+Fixpoint sidecar_hash_files (ps : list FS_Location) : Result (list BS) string :=
+  match ps with
+  | [] => res []
+  | p :: rest =>
+      d <- sidecar_sha256_file p ;;
+      ds <- sidecar_hash_files rest ;;
+      res (d :: ds)
+  end.
+
+(** [cvm:stack]: sha256 over the per-ASP digests in ascending id order.  The
+    detailed SELFCERT package lays those same digests out ascending, so a
+    reader can recompute this slot from them. *)
+Definition sidecar_stack_digest (am : Manifest) (aspBin : FS_Location) : Result BS string :=
+  ds <- sidecar_hash_files (sidecar_stack_paths am aspBin) ;;
+  sidecar_sha256_rawev ds.
+
 (** * Dispatch
 
     Serves a side-car ASP.  Returns only the ASP's own RawEv, as an external
     ASP would over stdout; [bundle_asp] applies the EXTEND typing.
     [am], [ats] and [t] are the inputs the CVM parsed for this request. *)
-Definition sidecar_dispatch (am : Manifest) (ats : Attestation_Session) (t : Term)
+Definition sidecar_dispatch (am : Manifest) (ats : Attestation_Session)
+    (aspBin : FS_Location) (t : Term)
     (par : ASP_PARAMS) (rawEv : RawEv) : Result RawEv DispatcherErrors :=
   let '(asp_paramsC aspid args) := par in
   if dec_eq aspid SIDECAR_HASHFILE then
@@ -125,6 +176,9 @@ Definition sidecar_dispatch (am : Manifest) (ats : Attestation_Session) (t : Ter
     res [digest]
   else if dec_eq aspid SIDECAR_VERSION then
     res [sidecar_b64_encode CVM_VERSION]
+  else if dec_eq aspid SIDECAR_STACK then
+    digest <- sidecar_runtime (sidecar_stack_digest am aspBin) ;;
+    res [digest]
   else err Unavailable.
 
 (** * Built-in typing
@@ -141,7 +195,8 @@ Definition sidecar_asp_types : ASP_Type_Env :=
     (SIDECAR_HASHBYTES, sidecar_extend InAll) ;
     (SIDECAR_INPUT,     sidecar_extend InNone) ;
     (SIDECAR_SELF,      sidecar_extend InNone) ;
-    (SIDECAR_VERSION,   sidecar_extend InNone) ].
+    (SIDECAR_VERSION,   sidecar_extend InNone) ;
+    (SIDECAR_STACK,     sidecar_extend InNone) ].
 
 Definition sidecar_asp_comps : ASP_Compat_MapT :=
   map (fun '(k, _) => (k, SIDECAR_APPR_DUAL)) sidecar_asp_types.
@@ -197,6 +252,94 @@ Fixpoint check_sidecar_comps (l : Map ASP_ID ASP_ID) : Result unit string :=
 Definition check_sidecar_context (G : GlobalContext) : Result unit string :=
   _ <- check_sidecar_types (asp_types G) ;;
   check_sidecar_comps (asp_comps G).
+
+(** * Side-car protocols
+
+    Fixed per release; generated here from the parsed manifest and
+    [asp_bin], never read from a file or supplied by a caller. *)
+Definition sidecar_no_args : JSON := JSON_Object [].
+
+Definition sidecar_aspc (id : ASP_ID) (args : JSON) : Term :=
+  asp (ASPC (asp_paramsC id args)).
+
+Definition sidecar_input_term (which : string) : Term :=
+  sidecar_aspc SIDECAR_INPUT (JSON_Object [(SIDECAR_ARG_INPUT, JSON_String which)]).
+
+Definition sidecar_hashfile_term (p : FS_Location) : Term :=
+  sidecar_aspc SIDECAR_HASHFILE (JSON_Object [(SIDECAR_ARG_FILEPATH, JSON_String p)]).
+
+(** The certification branch: who the CVM is, what it was given, and one
+    digest of its stack.  Execution order version, self, manifest, session,
+    term, stack; RawEv (outermost first)
+    [stack, in:term, in:session, in:manifest, self, version]. *)
+Definition sidecar_branch_term : Term :=
+  lseq (sidecar_aspc SIDECAR_VERSION sidecar_no_args)
+  (lseq (sidecar_aspc SIDECAR_SELF sidecar_no_args)
+  (lseq (sidecar_input_term SIDECAR_INPUT_MANIFEST)
+  (lseq (sidecar_input_term SIDECAR_INPUT_SESSION)
+  (lseq (sidecar_input_term SIDECAR_INPUT_TERM)
+        (sidecar_aspc SIDECAR_STACK sidecar_no_args))))).
+
+(** The ids in the branch, in execution order (for the catalog). *)
+Definition sidecar_branch_ids : list ASP_ID :=
+  [SIDECAR_VERSION; SIDECAR_SELF; SIDECAR_INPUT; SIDECAR_INPUT; SIDECAR_INPUT; SIDECAR_STACK].
+
+(** [cvm:hashfile] over each path, executed in DESCENDING order so that
+    EXTEND's prepending lays the digests out ASCENDING in RawEv, the order
+    [cvm:stack] folds them in. *)
+Fixpoint sidecar_hashfile_chain (ps : list FS_Location) : option Term :=
+  match ps with
+  | [] => None
+  | p :: rest =>
+      match sidecar_hashfile_chain rest with
+      | None => Some (sidecar_hashfile_term p)
+      | Some t => Some (lseq t (sidecar_hashfile_term p))
+      end
+  end.
+
+(** The stack in detail: the ASP binaries and, when the CVM was told which
+    binary it spawns for bpar branches, that binary too (executed first, so
+    it lands last; a reader compares it with [cvm:self]). *)
+Definition sidecar_detail_term (am : Manifest) (aspBin : FS_Location)
+    (cvm_bin : option FS_Location) : option Term :=
+  let chain := sidecar_hashfile_chain (sidecar_stack_paths am aspBin) in
+  match cvm_bin, chain with
+  | None, c => c
+  | Some b, None => Some (sidecar_hashfile_term b)
+  | Some b, Some c => Some (lseq (sidecar_hashfile_term b) c)
+  end.
+
+(** SELFCERT: the detail, then the branch, signed.  CERT (everything under
+    the signature) therefore starts with the same six slots a certified run
+    has, followed by the per-ASP digests ascending and the bpar binary. *)
+Definition selfcert_term (am : Manifest) (aspBin : FS_Location)
+    (cvm_bin : option FS_Location) : Term :=
+  let body := match sidecar_detail_term am aspBin cvm_bin with
+              | None => sidecar_branch_term
+              | Some d => lseq d sidecar_branch_term
+              end in
+  lseq body (asp SIG).
+
+(** RUN_CERTIFIED: the branch beside the caller's term, which receives the
+    request's evidence while the branch receives none, under one signature.
+    [t] is never inspected or edited. *)
+Definition certified_term (t : Term) : Term :=
+  lseq (bseq right_path sidecar_branch_term t) (asp SIG).
+
+(** * Catalog (printed by [--sidecar_catalog]) *)
+Definition sidecar_context : GlobalContext :=
+  {| asp_types := sidecar_asp_types ; asp_comps := sidecar_asp_comps |}.
+
+Definition sidecar_catalog_json : JSON :=
+  JSON_Object [
+    ("CVM_VERSION", JSON_String CVM_VERSION) ;
+    ("SIDECAR_ASPS", to_JSON sidecar_context) ;
+    ("ACTIONS", JSON_Array [JSON_String STR_SELFCERT; JSON_String STR_RUN_CERTIFIED]) ;
+    ("CERT_BRANCH_EXECUTION_ORDER", JSON_Array (map (fun i => JSON_String i) sidecar_branch_ids)) ;
+    ("CERT_LAYOUT", JSON_String ("RawEv outermost first: [stack, in:term, in:session, in:manifest, self, version]; "
+       ++ "SELFCERT continues with cvm:hashfile per manifest ASP in ascending id order, then --cvm_binary if given")) ;
+    ("STACK", JSON_String "sha256 over the sha256 of each manifest ASP binary, ascending id order, paths resolved as the dispatcher resolves them")
+  ].
 
 Local Close Scope map_scope.
 Local Close Scope string_scope.
