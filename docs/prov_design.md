@@ -219,6 +219,42 @@ by ASP id and input name, and applies decision 5 to the protocol goldens as
 well; the cert-bundle and blessing machinery of ledger plan section T carries
 over with `SELFCERT` replaced by a `PROV -> !` run.
 
+## 8a. Reproducibility: the inputs as content-addressed blobs (decided 2026-12-07)
+
+Every `PROV` slot is a hash or a list of hashes, so a package alone lets a
+consumer recognise the right inputs, never recover them. Reproduction is
+made possible by archiving each input in exactly the form the CVM hashed
+it, so the slot value is the file's sha256 and therefore its name.
+
+- The CVM gains a read-only command, `cvm --canonical <request> <manifest>`,
+  printing the parsed manifest, session, term and initial evidence in the
+  canonical form the `PROV` input digests are computed over.
+- The writer (the pybb installation that ran the CVM) stores those four
+  files as content-addressed blobs — `~/.pybb/blobs/<sha256>.json` locally,
+  `blobs/<sha256>.json` in the evidence repository once pushed — and the
+  bundle record's `request` member states, per input, the hash and both
+  locations (`BlobRef`, as for the package). `request` grows from three
+  blobs to four (`evidence` added) and its hashes become the CVM's.
+- **The split stays**: the ledger (immudb) holds records — hashes and
+  locations — never contents; the evidence repository holds the bytes;
+  `mirror` records witness pushes. The `PROV` slot values are not copied
+  onto the record (they are derivable from the archived package); the
+  `request` hashes equal them up to hex/base64 encoding.
+- A consumer starting from a record resolves each blob by stated location
+  and checks its sha256; one starting from a package alone fetches
+  `blobs/<slot value>.json` directly. Feeding the four files and binaries
+  matching `producers` to its own CVM reproduces the `PROV` slots exactly
+  (and the evidence type, by `eval`); the nonce and signature differ, as
+  they must.
+- Prerequisite: the canonical printing must parse as input. The decoder for
+  constructor objects is key-order sensitive today, so either it becomes
+  order-insensitive (preferred) or the canonical printer emits the
+  constructor key first. Until then the archive cannot be both preimage and
+  valid input.
+- Blobs are shared by content across runs. An appraisal's `evidence` blob
+  (the judged package, canonical) duplicates bytes the input bundle already
+  archived in pybb's gzip form; accepted for now.
+
 ## 9. What carries over from the side-car branch
 
 The vendored SHA-256 and its FFI, the dispatcher's path resolution shared
@@ -258,4 +294,5 @@ request actions and the `CertifiedRunResponse` record do not.
 4. Tests: a `PROV`-bearing term against asp-libs; the table of section 5 as
    cases; a `bpar` term with `PROV` after the join; `PROV -> t -> PROV -> !`.
 5. asp-libs `prov_asps_appr`; tooling; pybb, including decision 5 for the
-   protocol goldens.
+   protocol goldens and the four canonical input blobs of section 8a.
+6. `cvm --canonical`; the order-insensitive decoder in copland-spec.
