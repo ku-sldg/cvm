@@ -60,6 +60,9 @@ PROV -> t -> PROV -> !    executor and inputs before anything ran, producers aft
    `-<-`, `-~-`, `<<>>`, `%`, `,` are taken. Candidates only were requested
    on 2026-12-02; none chosen.
 7. **Log in the monad state: recommended, open.** See section 5.
+8. **Slot and id naming** (2026-12-08). The dispatched-ASP slot is `asps`,
+   id `prov:asps`, matching its dual `prov_asps_appr`; it was `producers`
+   in earlier drafts.
 
 ### 2.2 Alternatives considered and rejected
 
@@ -89,8 +92,8 @@ order is the reverse:
 | inputs | `session` | sha256 of the canonical printing of the parsed `Attestation_Session` | one installation (paths) |
 | inputs | `term` | sha256 of the canonical printing of the parsed request term | one installation (paths in args) |
 | inputs | `evidence` | sha256 of the canonical printing of the initial evidence (type and bits) as received | one run |
-| producers | `producers` | canonical JSON array of the distinct `{"asp": id, "digest": b64}` pairs this run has dispatched so far, sorted by id then digest | installations, by content |
-| producers | `stack` | sha256 of the `producers` slot's bytes | installations |
+| producers | `asps` | canonical JSON array of the distinct `{"asp": id, "digest": b64}` pairs this run has dispatched so far, sorted by id then digest | installations, by content |
+| producers | `stack` | sha256 of the `asps` slot's bytes | installations |
 
 Every slot is base64 of raw bytes, the asp-libs RawEv convention, so
 `goldenbytes_appr`-style duals judge seven of the eight unchanged. Each
@@ -99,19 +102,19 @@ on) and never carry runtime values, so the evidence type stays what `eval`
 predicts from the term.
 
 Built-in ids (working names): `prov:self`, `prov:version`, `prov:input`,
-`prov:producers`, `prov:stack`. They live in a built-in context fragment
+`prov:asps`, `prov:stack`. They live in a built-in context fragment
 merged into every session; a session may repeat the entries verbatim and may
 not retype them (the side-car's conflict rule, kept). Duals: a golden
-comparison for all but `producers`, which has `prov_asps_appr` (section 6).
+comparison for all but `asps`, which has `prov_asps_appr` (section 6).
 
-**`producers` normalisation.** Sorted, so a `bpar` branch whose parallel
+**`asps` normalisation.** Sorted, so a `bpar` branch whose parallel
 order varies gives the same bytes every run. Distinct pairs, so an ASP
 dispatched three times from one binary is one entry, while an ASP whose
 binary changed between two dispatches is two entries with the same id, which
 is itself the finding. The evidence type still carries every event, so
 multiplicity is not lost, only not repeated here.
 
-**Why `stack` beside `producers`.** `producers` is signed, so `stack` adds
+**Why `stack` beside `asps`.** `asps` is signed, so `stack` adds
 no integrity. It is the compact identity: one value a ledger indexes, a
 blessing names, and two installations compare without parsing. The dual
 checks the two agree.
@@ -162,7 +165,7 @@ log, which is the right scope for it.
 
 **What is not in the list, and why that is right.**
 
-| situation | `producers` | because |
+| situation | `asps` | because |
 |---|---|---|
 | evidence received as input (an appraisal run over a measurement package) | does not list the measurement's ASPs | this run did not dispatch them; the measurement's own `PROV`, if any, travels in the evidence, and `evidence` binds the package as received |
 | `@p[t]` where `p` is this place id | does not list the remote process's ASPs | another process; a `PROV` inside the subterm speaks for it |
@@ -172,12 +175,12 @@ log, which is the right scope for it.
 
 ## 6. Appraisal
 
-Seven slots: plain golden comparison. `producers`: a `prov_asps_appr` dual
+Seven slots: plain golden comparison. `asps`: a `prov_asps_appr` dual
 (asp-libs) that parses the array and takes, as goldens, a map from ASP id to
 expected digest plus two policy flags, `require_all` (every expected id
 present with its digest) and `allow_extra` (ids outside the map pass or
 fail); one verdict with a reason naming the first disagreement. It also
-checks `stack` equals sha256 of the `producers` bytes.
+checks `stack` equals sha256 of the `asps` bytes.
 
 Expectations come from the appraiser's trusted sources (decision 5): a
 `PROV -> !` run is the new form of the side-car's `SELFCERT`, blessed and
@@ -204,7 +207,7 @@ there, not by a signed type.
   ordinary `ProtocolRunResponse`.
 - Proofs: the four theorems of `Verification.v` gain a `PROV` case each,
   near copies of `SIG`'s since the slot count is constant. One new theorem,
-  with the log in the monad: at a `PROV`, the `producers` slot is the
+  with the log in the monad: at a `PROV`, the `asps` slot is the
   canonical encoding of the distinct pairs in the log, and every `do_asp`
   before it in the trace put its pair there.
 
@@ -243,7 +246,7 @@ it, so the slot value is the file's sha256 and therefore its name.
 - A consumer starting from a record resolves each blob by stated location
   and checks its sha256; one starting from a package alone fetches
   `blobs/<slot value>.json` directly. Feeding the four files and binaries
-  matching `producers` to its own CVM reproduces the `PROV` slots exactly
+  matching `asps` to its own CVM reproduces the `PROV` slots exactly
   (and the evidence type, by `eval`); the nonce and signature differ, as
   they must.
 - Prerequisite: the canonical printing must parse as input. The decoders for
@@ -274,11 +277,11 @@ request actions and the `CertifiedRunResponse` record do not.
 - Shared libraries an ASP loads, and files it reads at run time, are not
   measured.
 - `session`, `term` and `evidence` digests carry paths and compare only
-  within an installation; `self`, `version`, `producers` and `stack` compare
+  within an installation; `self`, `version`, `asps` and `stack` compare
   across installations.
 - Digests are of this CVM release's canonical printing; a different release
   may print differently, which `version` discloses.
-- `producers` says which ASPs ran, not which event each digest belongs to;
+- `asps` says which ASPs ran, not which event each digest belongs to;
   attribution is the evidence type's, whose integrity a verifier checks by
   recomputing `eval`.
 
