@@ -246,11 +246,13 @@ it, so the slot value is the file's sha256 and therefore its name.
   matching `producers` to its own CVM reproduces the `PROV` slots exactly
   (and the evidence type, by `eval`); the nonce and signature differ, as
   they must.
-- Prerequisite: the canonical printing must parse as input. The decoder for
-  constructor objects is key-order sensitive today, so either it becomes
-  order-insensitive (preferred) or the canonical printer emits the
-  constructor key first. Until then the archive cannot be both preimage and
-  valid input.
+- Prerequisite: the canonical printing must parse as input. The decoders for
+  `Term` and `EvidenceT` constructor objects were key-order sensitive; they
+  now find the body by key (copland-spec branch `fix/order-insensitive-decoders`,
+  commit `af96b5e`, 2026-12-08, pinned into the opam switch from
+  `~/Claude_workspace/copland-spec`). A CVM rebuilt against it accepts a
+  sorted-key request and manifest and returns the same response as for the
+  printer's order.
 - Blobs are shared by content across runs. An appraisal's `evidence` blob
   (the judged package, canonical) duplicates bytes the input bundle already
   archived in pybb's gzip form; accepted for now.
@@ -295,4 +297,5 @@ request actions and the `CertifiedRunResponse` record do not.
    cases; a `bpar` term with `PROV` after the join; `PROV -> t -> PROV -> !`.
 5. asp-libs `prov_asps_appr`; tooling; pybb, including decision 5 for the
    protocol goldens and the four canonical input blobs of section 8a.
-6. `cvm --canonical`; the order-insensitive decoder in copland-spec.
+6. `cvm --canonical`. (The order-insensitive decoder in copland-spec is done:
+   `fix/order-insensitive-decoders`, 2026-12-08.)
