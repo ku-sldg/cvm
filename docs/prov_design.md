@@ -1,10 +1,12 @@
 # `PROV`: a Copland primitive for execution provenance
 
-**Status: design, revised 2026-12-07. No code yet.** Branch
+**Status: design, revised 2026-12-09.** Branch
 `feature/copland-provenance`, cut at `6b19dfe`, before the side-car work
 (`feature/sidecar-self-cert`, PR #14), which this design replaces as the
 principled form of the same goal. Decisions were taken in discussion on
-2026-12-04 and 2026-12-07; open points are marked.
+2026-12-04, 2026-12-07 and 2026-12-09; open points are marked. The spec
+step is on copland-spec `feature/prov` and predates decision 9; section 11
+lists what it must shed.
 
 ## 1. Goal
 
@@ -20,17 +22,21 @@ the language. `PROV` puts it inside the language, beside `!` (`SIG`), `#`
 
 ## 2. The primitive in one sentence
 
-`PROV` certifies the execution of the evidence so far: the CVM that produced
-it, the four inputs that CVM was given, and the ASP binaries this run has
-dispatched, each measured when it was dispatched.
+Provenance has two parts with two carriers.
 
-It is a constructor of `ASP`, interpreted by the evaluator like `APPR`, not
-dispatched to one external ASP. Its position in a phrase is a step:
+`PROV` certifies the executor: the CVM that is running and the four inputs
+it was given. It is a constructor of `ASP`, interpreted by the evaluator
+like `APPR`, emitting six slots.
+
+`prov:asp` certifies one producer: a built-in measurement, written in the
+phrase immediately before the ASP it measures, whose value is the digest of
+the binary that ASP is about to run. `meas a -> a` is the unit; a phrase in
+which every dispatched ASP is so preceded is *prov-complete*, and a
+reference function `prov_term` produces that form from any phrase.
 
 ```
-t -> PROV -> !            certify what produced t's evidence, then sign both
-PROV -> t -> PROV -> !    executor and inputs before anything ran, producers after
-@q[ t -> PROV ]           q certifies its own producers, where it ran
+PROV -> prov_term(t) -> !        executor and inputs, then every producer beside its event
+@q[ prov_term(t) ]               q measures its own binaries, where they run
 ```
 
 ### 2.1 Decisions taken
@@ -39,12 +45,12 @@ PROV -> t -> PROV -> !    executor and inputs before anything ran, producers aft
    one notion of provenance: the CVM is the producer present in every event
    and its inputs determine how every event was resolved and bundled. A
    separate executor primitive was rejected.
-2. **Measure at dispatch, emit at `PROV`** (2026-12-04). A postfix `PROV`
-   that hashed binaries when it ran would attest files after their use.
-3. **Fixed shape** (2026-12-07). `PROV` always emits eight slots. The list of
-   dispatched ASPs is the content of one slot, not one slot per event. No
-   walk of the evidence type is needed to type `PROV`, and `eval` for it is
-   trivial.
+2. **Measure before use** (2026-12-04, restated 2026-12-09). A binary is
+   measured at the dispatch that runs it, never afterwards. Under decision 9
+   the measurement is its own event immediately before the dispatch.
+3. **Fixed shape** (2026-12-07; six slots since decision 9). `PROV` always
+   emits the same slots. No walk of the evidence type is needed to type it,
+   and `eval` for it is trivial.
 4. **The evidence received is the fourth input** (2026-12-07). A digest of
    the initial evidence, type and bits, as the CVM received it, replaces an
    earlier `type` slot. The output type is `eval` of the term over the input
@@ -59,10 +65,21 @@ PROV -> t -> PROV -> !    executor and inputs before anything ran, producers aft
 6. **Glyph: open.** `?` is appraisal; `!`, `#`, `_`, `{}`, `*`, `@`, `->`,
    `-<-`, `-~-`, `<<>>`, `%`, `,` are taken. Candidates only were requested
    on 2026-12-02; none chosen.
-7. **Log in the monad state: recommended, open.** See section 5.
-8. **Slot and id naming** (2026-12-08). The dispatched-ASP slot is `asps`,
-   id `prov:asps`, matching its dual `prov_asps_appr`; it was `producers`
-   in earlier drafts.
+7. ~~Log in the monad state~~. Withdrawn by decision 9; no log.
+8. ~~Slot and id naming: `asps` / `prov:asps`~~. Slot removed by decision 9.
+9. **Per-invocation provenance by a measurement event** (2026-12-09). The
+   `asps` and `stack` slots, the dispatch log, its `bpar` transport and the
+   `prov_asps_appr` dual are replaced by `prov:asp`, an evaluator-computed
+   measurement written before each ASP. Attribution becomes positional and
+   total: the measurement node sits directly under the node it vouches for.
+   Completeness becomes a syntactic property of the term, `prov_complete`,
+   checked by the appraiser, instead of a runtime theorem about a log. The
+   CVM never rewrites a term: the requester applies `prov_term`.
+10. **`prov:asp` is inside the CVM** (2026-12-09). Not a side-car and not an
+   asp-libs binary: a branch of the dispatcher that resolves the target id
+   as a dispatch of it would and digests the file, before any membership
+   check. An external measurer would need measuring itself and could not be
+   bound to the exec that follows.
 
 ### 2.2 Alternatives considered and rejected
 
@@ -77,10 +94,18 @@ PROV -> t -> PROV -> !    executor and inputs before anything ran, producers aft
   Superseded by the fixed shape (decision 3).
 - A `type` slot digesting the evidence type so far: derivable from the term
   and the input evidence (decision 4); replaced by the `evidence` input.
+- An `asps` slot holding the distinct `(id, digest)` pairs from a dispatch
+  log in the monad state, with a `stack` digest of it (2026-12-07 to
+  2026-12-09): per-id attribution only, a log field touching every lemma in
+  `Verification.v`, a `bpar` log transport, and a bespoke dual. Superseded
+  by decision 9, which gets per-invocation attribution with none of those.
+- `A -> meas a` (measure after): would let the dispatcher report the digest
+  of the handle it executed, but attests after use (decision 2) and needs
+  dispatcher state across two events either way.
 
 ## 3. What one `PROV` emits
 
-Eight slots, always, each its own built-in event typed `EXTEND 1`,
+Six slots, always, each its own built-in event typed `EXTEND 1`,
 `EvInSig NONE`. Outermost first in RawEv (the CVM prepends), so execution
 order is the reverse:
 
@@ -92,32 +117,57 @@ order is the reverse:
 | inputs | `session` | sha256 of the canonical printing of the parsed `Attestation_Session` | one installation (paths) |
 | inputs | `term` | sha256 of the canonical printing of the parsed request term | one installation (paths in args) |
 | inputs | `evidence` | sha256 of the canonical printing of the initial evidence (type and bits) as received | one run |
-| producers | `asps` | canonical JSON array of the distinct `{"asp": id, "digest": b64}` pairs this run has dispatched so far, sorted by id then digest | installations, by content |
-| producers | `stack` | sha256 of the `asps` slot's bytes | installations |
 
 Every slot is base64 of raw bytes, the asp-libs RawEv convention, so
-`goldenbytes_appr`-style duals judge seven of the eight unchanged. Each
-event's arguments name what it measured (`{"input": "manifest"}`, and so
-on) and never carry runtime values, so the evidence type stays what `eval`
+`goldenbytes_appr`-style duals judge all six unchanged. Each event's
+arguments name what it measured (`{"input": "manifest"}`, and so on) and
+never carry runtime values, so the evidence type stays what `eval`
 predicts from the term.
 
-Built-in ids (working names): `prov:self`, `prov:version`, `prov:input`,
-`prov:asps`, `prov:stack`. They live in a built-in context fragment
-merged into every session; a session may repeat the entries verbatim and may
-not retype them (the side-car's conflict rule, kept). Duals: a golden
-comparison for all but `asps`, which has `prov_asps_appr` (section 6).
+Built-in ids: `prov:self`, `prov:version`, `prov:input`, and `prov:asp`
+(section 3a). They live in a built-in context fragment merged into every
+session; a session may repeat the entries verbatim and may not retype them
+(the side-car's conflict rule, kept). Duals: a golden comparison for each.
 
-**`asps` normalisation.** Sorted, so a `bpar` branch whose parallel
-order varies gives the same bytes every run. Distinct pairs, so an ASP
-dispatched three times from one binary is one entry, while an ASP whose
-binary changed between two dispatches is two entries with the same id, which
-is itself the finding. The evidence type still carries every event, so
-multiplicity is not lost, only not repeated here.
+`PROV` stays one primitive rather than six `prov:*` ASPC nodes written out:
+one step that cannot be partially omitted, and one glyph.
 
-**Why `stack` beside `asps`.** `asps` is signed, so `stack` adds
-no integrity. It is the compact identity: one value a ledger indexes, a
-blessing names, and two installations compare without parsing. The dual
-checks the two agree.
+## 3a. What one `prov:asp` emits
+
+One slot: sha256 of the binary the dispatcher resolves for the target id,
+typed `EXTEND 1`, `EvInSig NONE`, with params
+
+```
+asp_paramsC "prov:asp" {"asp": <target id>}          prov_asp_params id
+```
+
+The target id is the ASP's dispatch id: the `ASPC` id, or `sig`, `hsh`,
+`enc` for `!`, `#`, `*q`. `NULL`, `APPR` and `PROV` dispatch nothing and
+get no measurement. Different arguments to one binary share one target id;
+the arguments are already in the measured ASP's own node.
+
+**`prov_term : Term -> Term`** replaces each dispatched `asp a` by
+`lseq (asp (ASPC (prov_asp_params (dispatch_id a)))) (asp a)` and recurses
+through `att`, `lseq`, `bseq`, `bpar`. The pair is a subterm, so the shape
+is recognisable without flattening sequences; `a -> b` written by hand with
+right-associative `->` is not that shape unless parenthesised, which is
+why tools apply `prov_term` rather than authors writing measurements.
+
+**`prov_complete : Term -> bool`** holds when every dispatched ASP occurs
+only as the right component of its measurement pair. Reference definition:
+`prov_term (prov_strip t) = t`, with `prov_strip` removing measurement
+pairs' left components; a direct structural check is equivalent. Theorem:
+`prov_complete (prov_term t) = true`.
+
+**Where the expansion happens.** At the requester, before the term is sent:
+cvm-mcp `build_run_request`, vs-copland, pybb's protocol definitions, with
+`prov_term` as the one reference. The CVM executes exactly the term it
+receives, so `eval` of the request predicts the type and the `term` slot
+digests what ran. A `Term` constructor `prov t` was rejected (section 2.2).
+
+**Who checks it.** The appraiser rejects a package whose term fails
+`prov_complete`. Completeness is a property of the term it holds, checked
+statically.
 
 ## 4. When each slot is populated
 
@@ -128,68 +178,64 @@ checks the two agree.
   carries (`cc_term`, `cc_prov_static`). `self` is taken here for the same
   reason ASP digests are taken at dispatch: before anything the run executes
   could have touched the file.
-- **At each dispatch**: `do_asp` resolves the ASP's path exactly as it will
-  execute it (`ASP_Mapping`, else `asp_bin/<id>`), reads the file, hashes
-  it, appends `(id, digest)` to the log, then executes. One entry per
-  dispatch, never cached across dispatches of the same id.
-- **At `PROV`**: `invoke_PROV` assembles the eight values from `CVM_Config`
-  and the log as it stands, tags eight `umeas` events, and prepends the
-  slots to the evidence. From then on they are ordinary bits, covered by any
-  `SIG` that follows.
+- **At a `prov:asp` dispatch**: the dispatcher (`generate_ASP_dispatcher'`,
+  below the proof boundary, where `asp_cb` is opaque) sees the reserved id
+  before the manifest membership check, reads the target id from the args,
+  resolves it exactly as a dispatch of the target would (`ASP_Mapping`,
+  else `asp_bin/<id>`), and returns the file's digest through one new
+  axiom, `digest_fs_location`, realised beside `make_fs_request` in the
+  CakeML stubs. No file for `prov:asp` exists under `asp_bin`; the manifest
+  does not list it. Nothing is cached across dispatches.
+- **At `PROV`**: `invoke_PROV` assembles the six values from `CVM_Config`,
+  tags six `umeas` events, and prepends the slots to the evidence. From then
+  on they are ordinary bits, covered by any `SIG` that follows.
 
 `invoke_PROV` does not go through `asp_cb`. Runtime values cannot ride in
 ASP arguments without breaking `cvm_evidence_type`, so `PROV` is
-evaluator-computed, as `split` and `join` are, using three axiomatised
-primitives: sha256 of a string, sha256 of the running executable, and the
-canonical printer (Rocq: `to_JSON` then `JSON_to_string` with object keys
-sorted, `ASP_ARGS` included). The printer is not an axiom: copland-spec
-`JSON_Canonical.v` defines `JSON_canonicalize` (recursive key sort) and
+evaluator-computed, as `split` and `join` are, using two axiomatised
+digests, of a string and of the running executable, and the canonical
+printer. The printer is not an axiom: copland-spec `JSON_Canonical.v`
+defines `JSON_canonicalize` (recursive key sort) and
 `JSON_canonical_string`, with permutation, sortedness and idempotence
-lemmas, and an example that the canonical printing of a term decodes
-back (2026-12-09). Only the two digests remain axiomatised.
+lemmas, and an example that the canonical printing of a term decodes back
+(2026-12-09). With `digest_fs_location`, three digests are axiomatised.
 
-## 5. The dispatch log
+## 5. Coverage
 
-**Where it lives.** Two choices:
+There is no dispatch log. Each dispatched ASP is vouched for by the
+measurement event before it, and the appraiser checks the term is
+prov-complete.
 
-- *In the monad state* (`cvm_st` gains a log field; `do_asp` appends;
-  `invoke_PROV` reads). The completeness property (section 7) is then a
-  theorem. Every lemma in `Verification.v` destructs `cvm_st`, so the field
-  touches all of them, as the `CVM_Config` refactor for `bpar` did.
-  **Recommended.**
-- *Below the boundary* (a table in the dispatcher stub). No proof changes;
-  the property is an axiom on the callback, true by inspection.
+**`bpar`.** The right branch runs in a subprocess CVM; its measurement
+nodes are in its branch of the evidence, produced by the child against the
+child's binaries. Nothing is transported at the join.
 
-**`bpar`.** The right branch runs in a subprocess CVM whose dispatches are
-in the child's log. The subprocess bundle's response must carry the child's
-log, and `collect_par_subprocess` merges it before anything that follows the
-join; a child response without a log is rejected, never silently accepted.
-A `PROV` inside the right branch runs in the child and reports the child's
-log, which is the right scope for it.
+**What is and is not covered.**
 
-**What is not in the list, and why that is right.**
-
-| situation | `asps` | because |
+| situation | covered | because |
 |---|---|---|
-| evidence received as input (an appraisal run over a measurement package) | does not list the measurement's ASPs | this run did not dispatch them; the measurement's own `PROV`, if any, travels in the evidence, and `evidence` binds the package as received |
-| `@p[t]` where `p` is this place id | does not list the remote process's ASPs | another process; a `PROV` inside the subterm speaks for it |
-| `@q[t]` without a `PROV` inside | says nothing about `q` | phrase-level completeness, for negotiation and appraiser requirements |
-| an earlier `PROV`'s own events | not listed | their producer is the CVM, already `self` |
-| `PROV` first, on empty evidence | empty array | the before-view of `PROV -> t -> PROV` |
+| every `ASPC`, `!`, `#`, `*q` in a prov-complete term | yes, per invocation | its `prov:asp` node is directly beneath it |
+| the same ASP twice, same or different arguments | yes, each separately | two pairs, two nodes; a changed binary shows at the exact occurrence |
+| `@q[t]` | yes, by q | `prov_term` recurses into the subterm; q's CVM measures q's files |
+| evidence received as input | no | this run did not dispatch them; their own `prov:asp` nodes travel in the evidence, and `evidence` binds the package as received |
+| the duals `APPR` dispatches | no | generated by `appr_procedure` from the type, not written in the term; the appraiser's binaries are the appraiser's trust base (see section 10) |
+| an earlier `PROV`'s own events, and `prov:asp` itself | no | their producer is the CVM, attested by `self` |
 
 ## 6. Appraisal
 
-Seven slots: plain golden comparison. `asps`: a `prov_asps_appr` dual
-(asp-libs) that parses the array and takes, as goldens, a map from ASP id to
-expected digest plus two policy flags, `require_all` (every expected id
-present with its digest) and `allow_extra` (ids outside the map pass or
-fail); one verdict with a reason naming the first disagreement. It also
-checks `stack` equals sha256 of the `asps` bytes.
+Every `prov:*` node is a plain golden comparison in the ordinary type walk.
+For `prov:asp` the golden is keyed by the target id in the node's args, so
+one map from ASP id to expected digest serves every occurrence; a changed
+binary fails at its own occurrence, with the position in the type as the
+reason. Before the walk the appraiser requires `prov_complete` of the term.
+No bespoke dual.
 
 Expectations come from the appraiser's trusted sources (decision 5): a
-`PROV -> !` run is the new form of the side-car's `SELFCERT`, blessed and
-registered on the ledger as before, and a later run's slots are judged
-against it. For the `evidence` slot the expectation is the digest of the
+blessed `PROV -> prov_term(t) -> !` run is the new form of the side-car's
+`SELFCERT`, registered on the ledger as before, and a later run's nodes are
+judged against the digests it recorded, by id. A compact identity of the
+binary set, if the ledger wants one, is derived there from the nodes, not
+carried as a slot. For the `evidence` slot the expectation is the digest of the
 input package the appraiser itself holds; for the output type it recomputes
 `eval(term, input type)` with copland-evidence-tools or rust-am-lib and
 compares with the type it was handed. Tampering with a stored type is caught
@@ -198,33 +244,33 @@ there, not by a signed type.
 ## 7. Semantics and proofs
 
 - copland-spec: `ASP` gains `PROV`; `eval G p et (asp PROV)` wraps `et` in
-  the eight built-in events; `events` emits eight `umeas`; `et_size` adds
-  eight. `appr_procedure` already handles `asp_evt` with a dual in
-  `asp_comps`; the built-in fragment supplies them. Two abstract functions
-  realised by the CVM: `digest_string : string -> BS` and
-  `digest_self : unit -> BS`, both `Admitted` like `make_fs_request`.
-- CVM: `cc_term` and the startup digests in `CVM_Config`; the log; `do_asp`
-  recording; `invoke_PROV`; the built-in fragment and conflict rule in
-  `Session_Config_Compiler.v`; the FFI (vendored sha256, self path) ported
-  from the side-car branch; the `bpar` log transport. No new request action
-  and no new response shape: a `RUN` whose term contains `PROV` returns an
-  ordinary `ProtocolRunResponse`.
+  the six built-in events; `events` emits six `umeas`; `et_size` adds six.
+  `prov_asp_params`, `prov_term`, `prov_strip`, `prov_complete` and the
+  theorem `prov_complete (prov_term t) = true`. `prov:asp` is an ordinary
+  `ASPC` to `eval`, `events` and typing (`tc_extend_in_none` with the
+  fragment's entry); nothing new there. `appr_procedure` already handles
+  `asp_evt` with a dual in `asp_comps`.
+- CVM: `cc_term` and the startup digests in `CVM_Config`; `invoke_PROV`;
+  the `prov:asp` branch of the dispatcher and `digest_fs_location`; the
+  built-in fragment and conflict rule in `Session_Config_Compiler.v`; the
+  FFI (vendored sha256, self path) ported from the side-car branch. No
+  monad-state change, no new request action and no new response shape.
 - Proofs: the four theorems of `Verification.v` gain a `PROV` case each,
-  near copies of `SIG`'s since the slot count is constant. One new theorem,
-  with the log in the monad: at a `PROV`, the `asps` slot is the
-  canonical encoding of the distinct pairs in the log, and every `do_asp`
-  before it in the trace put its pair there.
+  near copies of `SIG`'s since the slot count is constant. `prov:asp`
+  needs no case: it is an `ASPC` through an opaque `asp_cb`.
 
 ## 8. Tooling
 
-`ASP` enum in rust-am-lib (serde) and its `eval`; the `.cop` grammar in
-vs-copland; term builders in cvm-mcp; pybb's `copland.py` and
-`provision.py` (`_measurement_term` strips `APPR` and must leave `PROV`);
-`prov_asps_appr` in asp-libs; docs. pybb's ledger replaces the side-car's
-`CERT` view with a reader of the eight `prov:*` events, injects expectations
-by ASP id and input name, and applies decision 5 to the protocol goldens as
-well; the cert-bundle and blessing machinery of ledger plan section T carries
-over with `SELFCERT` replaced by a `PROV -> !` run.
+`ASP` enum in rust-am-lib (serde), its `eval`, and `prov_term` /
+`prov_complete` ported; the `.cop` grammar in vs-copland; term builders in
+cvm-mcp, with `build_run_request` applying `prov_term`; pybb's `copland.py`
+and `provision.py` (`_measurement_term` strips `APPR` and must leave `PROV`
+and the measurement pairs); docs. pybb's ledger replaces the side-car's
+`CERT` view with a reader of the `prov:*` nodes, injects expectations by
+ASP id and input name, checks `prov_complete`, and applies decision 5 to
+the protocol goldens as well; the cert-bundle and blessing machinery of
+ledger plan section T carries over with `SELFCERT` replaced by a blessed
+`PROV -> prov_term(t) -> !` run.
 
 ## 8a. Reproducibility: the inputs as content-addressed blobs (decided 2026-12-07)
 
@@ -250,9 +296,9 @@ it, so the slot value is the file's sha256 and therefore its name.
 - A consumer starting from a record resolves each blob by stated location
   and checks its sha256; one starting from a package alone fetches
   `blobs/<slot value>.json` directly. Feeding the four files and binaries
-  matching `asps` to its own CVM reproduces the `PROV` slots exactly
-  (and the evidence type, by `eval`); the nonce and signature differ, as
-  they must.
+  matching the `prov:asp` nodes to its own CVM reproduces the `PROV` slots
+  and every `prov:asp` value exactly (and the evidence type, by `eval`);
+  the nonce and signature differ, as they must.
 - Prerequisite: the canonical printing must parse as input. The decoders for
   `Term` and `EvidenceT` constructor objects were key-order sensitive; they
   now find the body by key (copland-spec branch `fix/order-insensitive-decoders`,
@@ -275,35 +321,46 @@ request actions and the `CertifiedRunResponse` record do not.
 
 ## 10. Limits
 
-- Digest-then-execute by path leaves a window of microseconds; executing
-  the hashed bytes closes it on Linux (`fexecve`) and not on macOS. A
-  dispatcher property.
+- `prov:asp` digests a path; the dispatch that follows opens it again.
+  Closing the window means the dispatcher opens once at the measurement,
+  hashes that handle, and executes the same handle at the next dispatch
+  (`fexecve` on Linux, not on macOS): a small handle table in the stub,
+  below the proof boundary. Without it the guarantee is the file at that
+  path at that moment, which a read-only `asp_bin` makes sufficient.
 - Shared libraries an ASP loads, and files it reads at run time, are not
   measured.
 - `session`, `term` and `evidence` digests carry paths and compare only
-  within an installation; `self`, `version`, `asps` and `stack` compare
-  across installations.
+  within an installation; `self`, `version` and every `prov:asp` value
+  compare across installations.
 - Digests are of this CVM release's canonical printing; a different release
   may print differently, which `version` discloses.
-- `asps` says which ASPs ran, not which event each digest belongs to;
-  attribution is the evidence type's, whose integrity a verifier checks by
-  recomputing `eval`.
+- The duals `APPR` dispatches are not measured (section 5). If a deployment
+  needs it, `appr_procedure` can emit a `prov:asp` node before each dual, a
+  spec change of the same kind as `prov_term` applied to the generated type.
+- One node and 32 bytes per dispatched ASP, so roughly twice the events of
+  the bare phrase.
 
 ## 11. Order of work
 
-1. Clone `ku-sldg/copland-spec` into the workspace (only the 0.6.0 opam
-   tarball is present); add `PROV`, its `eval`/`events`/`et_size` arms, the
-   two abstract digest functions, the built-in typing and duals, JSON and
-   notation; build against the dependency chain (`rocq-copland-manifest-tools`,
-   this repo).
-2. CVM: `CVM_Config` additions and startup digests, the log (monad option),
-   `do_asp` recording, `invoke_PROV`, the dispatcher's built-in fragment,
-   the FFI port, the `bpar` log transport.
-3. Proofs: the four cases and the completeness theorem.
-4. Tests: a `PROV`-bearing term against asp-libs; the table of section 5 as
-   cases; a `bpar` term with `PROV` after the join; `PROV -> t -> PROV -> !`.
-5. asp-libs `prov_asps_appr`; tooling; pybb, including decision 5 for the
-   protocol goldens and the four canonical input blobs of section 8a.
-6. `cvm --canonical`. (The order-insensitive decoder in copland-spec is done:
-   `fix/order-insensitive-decoders`, 2026-12-08; the canonical printer is in
-   copland-spec `feature/prov`, `JSON_Canonical.v`, 2026-12-09.)
+Done: the order-insensitive decoder (`fix/order-insensitive-decoders`,
+2026-12-08, PR #4); on copland-spec `feature/prov` (2026-12-08/09) the
+`PROV` constructor with eight slots, `tc_prov`, lemma cases, JSON, the
+canonical printer `JSON_Canonical.v`, and examples.
+
+1. copland-spec, revise `feature/prov` to decision 9. Remove `prov_asps_*`,
+   `prov_stack_*`, the two slots, their two `tc_prov` premises and lookup
+   steps; six-slot examples. Add `prov_asp_aspid`, `prov_asp_params`,
+   `dispatch_id`, `prov_term`, `prov_strip`, `prov_complete`, the
+   completeness theorem, and examples. Nothing else in TypeSys changes.
+2. manifest-tools: `asp_manifest_update` gains `| PROV => res m`; pin.
+3. CVM: `CVM_Config` additions and startup digests; `invoke_PROV` (six
+   slots); the `prov:asp` dispatcher branch and `digest_fs_location`; the
+   built-in fragment and conflict rule; the FFI port from the side-car
+   branch. Nothing from the log design is built.
+4. Proofs: the four `PROV` cases.
+5. Tests: `PROV -> prov_term(t) -> !` against asp-libs for the cvm-mcp
+   protocols; a repeated ASP; a `bpar` term; a term failing `prov_complete`
+   rejected at appraisal; `cvm --canonical`.
+6. Tooling and pybb: rust-am-lib, vs-copland, cvm-mcp (`prov_term` in
+   `build_run_request`), pybb ledger reader and blessing with decision 5
+   and the four canonical input blobs of section 8a.
