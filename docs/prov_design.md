@@ -81,7 +81,18 @@ prov hashfile -> !            provenance of the measurement; the signature outsi
    measuring itself and could not be bound to the exec that follows. The
    six stack measurements use the same branch, returning values taken at
    process start.
-8. **Glyph for `prov`: open.** `prov t` is the working form.
+8. **`prov:asp` repeats the membership check** (2026-12-09). The branch
+   checks the target id against the manifest's `asps` set before resolving
+   it, returning `Unavailable` exactly as the dispatch of the target would.
+   Wrapping a term in `prov` therefore never changes which terms fail, only
+   what the successful ones carry. Without the check an unregistered target
+   would fail on a missing-file `Runtime` error at the measurement instead.
+9. **Manifests may list the `prov:*` ids** (2026-12-09). The manifest
+   generator elaborates before walking the term, so the ids land in `asps`
+   like any other. The dispatcher branch answers before the set is
+   consulted, so the entries are inert; they double as a declaration that
+   the attester supports provenance. No filtering.
+10. **Glyph for `prov`: open.** `prov t` is the working form.
 
 ### 2.2 Alternatives considered and rejected
 
@@ -170,9 +181,10 @@ canonical term decodes back.
   the args, resolves it exactly as a dispatch of the target would
   (`ASP_Mapping`, else `asp_bin/<id>`), and returns the file's digest
   through `digest_fs_location`, realised beside `make_fs_request` in the
-  CakeML stubs. For the stack ids it returns the stored startup values. No
-  process is started; no file for any `prov:*` id exists under `asp_bin`;
-  the manifest does not list them.
+  CakeML stubs, after checking the target is in `asps` (decision 8). For the
+  stack ids it returns the stored startup values. No process is started;
+  no file for any `prov:*` id exists under `asp_bin`; the ids may appear in
+  `asps` (decision 9) but are never looked up there.
 - **Everything else is unchanged.** No monad-state change, no new request
   action, no new response shape: a `RUN` whose term contains `prov` returns
   an ordinary `ProtocolRunResponse` whose type is `eval` of the written
