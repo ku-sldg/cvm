@@ -48,4 +48,7 @@ Fixpoint build_cvm (e : Evidence) (t: Term) : CVM Evidence :=
     e1r <- build_cvm (proc_ev_path_left_ev ep e) t1 ;;cvm
     e2r <- wait_par_thread loc (proc_ev_path_right_ev ep e) t2 ;;cvm
     join_seq e1r e2r
+
+  (* removed by prov_elab at intake; never reaches the core *)
+  | prov _ => CVM_fail (dispatch_error (Runtime errStr_prov_unelaborated))
   end.

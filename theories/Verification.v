@@ -325,6 +325,7 @@ Proof.
       try (unfold do_start_par_thread in *);
   try (unfold start_par_subprocess in *);
   repeat ((rewrite start_par_subprocess_axiom in *); ff; cvm_monad_unfold; ff).
+  - (* prov: build_cvm fails *) unfold CVM_fail in *; ff.
 Qed.
 
 Lemma invoke_APPR'_spans : forall G' et r e' sc c i st eo,
@@ -566,6 +567,7 @@ Proof.
       eapply $ih in $h2; try (eapply $h1v); 
       clear $h1
     end); ff; eauto with et_same_asps_db.
+  - (* prov: eval fails *) ff.
 Qed.
 Local Hint Resolve et_same_asps_eval_same_asps : et_same_asps_db.
 
@@ -759,6 +761,7 @@ Proof.
     destruct e;
     find_eapply_lem_hyp IHt1; ff;
     find_eapply_lem_hyp IHt2; ff.
+  - (* prov: build_cvm fails *) unfold CVM_fail in *; ff.
     Unshelve. eapply 0.
 Qed.
 
@@ -798,6 +801,7 @@ Proof.
       try (unfold do_start_par_thread in *);
   try (unfold start_par_subprocess in *);
   repeat ((rewrite start_par_subprocess_axiom in *); ff; cvm_monad_unfold; ff); lia.
+  - (* prov: build_cvm fails *) unfold CVM_fail in *; ff.
 Qed.
 
 Lemma wf_Evidence_split : forall G r1 r2 et1 et2,
@@ -1022,6 +1026,7 @@ Proof.
     eapply IHt2 in Hex;
     ff; eauto with wf_Evidence.
     eapply wf_Evidence_mt_evc.
+  - (* prov: build_cvm fails *) unfold CVM_fail in *; ff.
 Qed.
 
 Theorem invoke_APPR_respects_events : forall G et r eo st sc st' e' i m evs,
@@ -1235,6 +1240,7 @@ Proof.
     assert (n = List.length evs2) by (
       repeat (find_eapply_lem_hyp events_fix_range); eauto; ff);
     ff).
+  - (* prov: build_cvm fails *) unfold CVM_fail in *; ff.
 Qed.
 
 Corollary cvm_trace_respects_events_default : forall G,

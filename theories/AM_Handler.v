@@ -15,6 +15,7 @@ Fixpoint term_has_bpar (t : Term) : bool :=
   | lseq t1 t2      => orb (term_has_bpar t1) (term_has_bpar t2)
   | bseq _ t1 t2    => orb (term_has_bpar t1) (term_has_bpar t2)
   | bpar _ _ _      => true
+  | prov t'         => term_has_bpar t'
   end.
 
 (* CVM startup file path written before bpar execution begins.
