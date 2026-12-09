@@ -142,7 +142,11 @@ ASP arguments without breaking `cvm_evidence_type`, so `PROV` is
 evaluator-computed, as `split` and `join` are, using three axiomatised
 primitives: sha256 of a string, sha256 of the running executable, and the
 canonical printer (Rocq: `to_JSON` then `JSON_to_string` with object keys
-sorted, `ASP_ARGS` included).
+sorted, `ASP_ARGS` included). The printer is not an axiom: copland-spec
+`JSON_Canonical.v` defines `JSON_canonicalize` (recursive key sort) and
+`JSON_canonical_string`, with permutation, sortedness and idempotence
+lemmas, and an example that the canonical printing of a term decodes
+back (2026-12-09). Only the two digests remain axiomatised.
 
 ## 5. The dispatch log
 
@@ -301,4 +305,5 @@ request actions and the `CertifiedRunResponse` record do not.
 5. asp-libs `prov_asps_appr`; tooling; pybb, including decision 5 for the
    protocol goldens and the four canonical input blobs of section 8a.
 6. `cvm --canonical`. (The order-insensitive decoder in copland-spec is done:
-   `fix/order-insensitive-decoders`, 2026-12-08.)
+   `fix/order-insensitive-decoders`, 2026-12-08; the canonical printer is in
+   copland-spec `feature/prov`, `JSON_Canonical.v`, 2026-12-09.)
