@@ -346,9 +346,13 @@ built-in ids and params in `Built_In_Params.v`, the canonical printer
    branches; `cvm --canonical` with each line's sha256 matching its slot.
    `prov t -> !` over the cvm-mcp protocols moves to step 5 with the
    `term_prov` builder.
-5. Tooling and pybb (in progress 2026-12-09): rust-am-lib `feature/prov`
+5. Tooling and pybb (done 2026-12-09): rust-am-lib `feature/prov`
    (`Term::prov`, `prov::prov_elab`, tests); cvm-mcp `feature/prov`
    (`term_prov`, `run_protocol(prov=)`, `scripts/prov_sweep.py`);
-   vs-copland deferred; `--canonical` prints digests; pybb per
-   `pybb/docs/ledger_plan.md` section U (ledger reader, blessing, the four
-   canonical input blobs of section 8a).
+   vs-copland deferred; `--canonical` prints digests; pybb `ledger` branch
+   per `pybb/docs/ledger_plan.md` section U: schema v4, `prov` policy,
+   `ledger_prov.py` (reference, blessing, `verify_prov`, `reproduce`), the
+   four canonical input blobs of section 8a, `pybb2` recreated. Verified
+   shapes: the measurement `prov (M) -> !`; the appraisal wraps its nonce
+   after `APPR` (`prov (APPR)` fails: `APPR` judges the block's own events
+   with no golden; `CPY` is not decoded).
