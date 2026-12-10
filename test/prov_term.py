@@ -1,0 +1,166 @@
+"""End-to-end checks for the prov term (docs/prov_design.md).
+
+Needs a built CVM and the asp-libs release binaries.  Run:
+    python3 -I test/prov_term.py
+
+One real CVM run per case:
+  1. prov (hashfile) yields the six stack slots and a (meas hashfile) < hashfile
+     pair, with no prov:* typing in the caller's session;
+  2. prov:self is the sha256 of the CVM binary; prov:asp hashfile equals
+     hashfile's own digest of the same file; prov:version decodes to the release;
+  3. a repeated ASP is measured once per occurrence; nested prov collapses;
+  4. the input digests are deterministic, invariant under session key order,
+     and track the term and the initial evidence;
+  5. a prov block over an unregistered ASP fails Unavailable, as the bare ASP would;
+  6. the caller may repeat a built-in entry verbatim but not retype it.
+"""
+import base64, hashlib, json, os, subprocess, sys, tempfile
+
+WS = os.path.expanduser("~/Claude_workspace")
+CVM = os.environ.get("CVM_BINARY", f"{WS}/cvm/_build/default/theories/cvm")
+ASP_BIN = os.environ.get("ASP_BIN", f"{WS}/asp-libs/target/release")
+HASHFILE = f"{ASP_BIN}/hashfile"
+TMP = tempfile.mkdtemp(prefix="prov_test_")
+
+EXT_NONE = {"FWD": {"FWD": "EXTEND", "_BODY": 1, "EvInSig": "NONE"}, "ATTRS": []}
+REPL = {"FWD": {"FWD": "REPLACE", "_BODY": 1}, "ATTRS": []}
+MANIFEST = {"ASPS": ["hashfile"], "ASP_FS_MAP": {}, "POLICY": []}
+MT = [{"RawEv": []}, {"EvidenceT_CONSTRUCTOR": "mt_evt"}]
+
+
+def session(types, comps=None, order=None):
+    s = {"Session_Plc": "P0", "Plc_Mapping": {}, "PubKey_Mapping": {},
+         "Session_Context": {"ASP_Types": types, "ASP_Comps": comps or {}}}
+    if order:
+        s = {k: s[k] for k in order}
+    return s
+
+
+def aspc(aid, args):
+    return {"TERM_CONSTRUCTOR": "asp", "TERM_BODY": {"ASP_CONSTRUCTOR": "ASPC",
+            "ASP_BODY": {"ASP_ID": aid, "ASP_ARGS": args}}}
+
+
+def lseq(*ts):
+    t = ts[-1]
+    for s in reversed(ts[:-1]):
+        t = {"TERM_CONSTRUCTOR": "lseq", "TERM_BODY": [s, t]}
+    return t
+
+
+def prov(t):
+    return {"TERM_CONSTRUCTOR": "prov", "TERM_BODY": t}
+
+
+def hashfile(path=HASHFILE):
+    return aspc("hashfile", {"filepath": path, "env_var": ""})
+
+
+def run(sess, term, manifest=MANIFEST, evidence=MT):
+    req = {"TYPE": "REQUEST", "ACTION": "RUN", "ATTESTATION_SESSION": sess, "REQ_PLC": "P0",
+           "EVIDENCE": evidence, "TERM": term}
+    mp, rp = f"{TMP}/manifest.json", f"{TMP}/request.json"
+    json.dump(manifest, open(mp, "w")); json.dump(req, open(rp, "w"))
+    p = subprocess.run([CVM, "--manifest_file", mp, "--req_file", rp, "--asp_bin", ASP_BIN,
+                        "--log_level", "Info"], capture_output=True, text=True,
+                       stdin=subprocess.DEVNULL, timeout=120)
+    out = p.stdout.strip().splitlines()
+    if p.returncode != 0 or not out or not out[-1].startswith("{"):
+        return None, None, (p.stderr.strip() or p.stdout.strip())
+    resp = json.loads(out[-1])
+    if not resp.get("SUCCESS"):
+        return None, None, out[-1]
+    return resp["PAYLOAD"][0]["RawEv"], resp["PAYLOAD"][1], p.stderr.strip()
+
+
+def sha_b64(b):
+    return base64.b64encode(hashlib.sha256(b).digest()).decode()
+
+
+def asp_ids(et, acc=None):
+    """ASP ids in an EvidenceT, outermost first."""
+    acc = [] if acc is None else acc
+    if isinstance(et, dict):
+        if et.get("EvidenceT_CONSTRUCTOR") == "asp_evt":
+            body = et["EvidenceT_BODY"]
+            acc.append((body[1]["ASP_ID"], body[1]["ASP_ARGS"]))
+            asp_ids(body[2], acc)
+        elif et.get("EvidenceT_CONSTRUCTOR") == "split_evt":
+            for b in et["EvidenceT_BODY"]:
+                asp_ids(b, acc)
+    return acc
+
+
+failures = []
+
+
+def check(cond, msg):
+    print(("OK  " if cond else "BAD ") + msg)
+    if not cond:
+        failures.append(msg)
+
+
+types = {"hashfile": EXT_NONE}
+cvm_sha = sha_b64(open(CVM, "rb").read())
+hf_sha = sha_b64(open(HASHFILE, "rb").read())
+
+# --- 1, 2: prov (hashfile) -------------------------------------------------
+rawev, et, err = run(session(types), prov(hashfile()))
+check(rawev is not None, f"prov (hashfile) runs with no prov:* typing supplied ({err[:200] if rawev is None else ''})")
+if rawev:
+    check(len(rawev) == 8, f"RawEv has 8 slots: meas, hashfile, six stack (got {len(rawev)})")
+    meas, hf, in_ev, in_term, in_sess, in_man, ver, self_ = rawev
+    check(self_ == cvm_sha, "prov:self == sha256(cvm binary)")
+    check(meas == hf == hf_sha, "prov:asp hashfile == hashfile's digest of itself == sha256(hashfile)")
+    check(base64.b64decode(ver).decode() == "0.6.0", f"prov:version decodes to the release ({base64.b64decode(ver)!r})")
+    check(all(len(x) == 44 for x in (in_ev, in_term, in_sess, in_man)), "input digests are 44-char base64")
+    ids = asp_ids(et)
+    check([i for i, _ in ids][:2] == ["prov:asp", "hashfile"] and ids[0][1] == {"asp": "hashfile"},
+          f"type: (meas hashfile) beside hashfile, args name the target ({ids[:2]})")
+    check([i for i, _ in ids].count("prov:input") == 4, "type: four prov:input nodes")
+
+    # --- 3: repetition and nesting ------------------------------------------
+    r2, et2, e2 = run(session(types), prov(lseq(hashfile(), hashfile(CVM))))
+    check(r2 is not None and len(r2) == 10, f"two occurrences give two pairs (10 slots, got {None if r2 is None else len(r2)})")
+    if r2:
+        check(r2[0] == hf_sha and r2[1] == cvm_sha and r2[2] == hf_sha and r2[3] == hf_sha,
+              "each occurrence has its own measurement beside it")
+    r3, _, _ = run(session(types), prov(prov(hashfile())))
+    check(r3 is not None and len(r3) == 8 and r3[0] == meas, "nested prov collapses to one block")
+    r4, _, _ = run(session(types), lseq(prov(hashfile()), hashfile()))
+    check(r4 is not None and len(r4) == 9 and r4[0] == hf_sha, "an ASP outside the block is not measured")
+
+    # --- 4: input digests ---------------------------------------------------
+    rb, _, _ = run(session(types), prov(hashfile()))
+    check(rb is not None and rb[2:6] == [in_ev, in_term, in_sess, in_man], "input digests deterministic across runs")
+    reordered = session(types, order=["Session_Context", "PubKey_Mapping", "Plc_Mapping", "Session_Plc"])
+    reordered["Session_Context"] = {"ASP_Comps": {}, "ASP_Types": types}
+    rc, _, _ = run(reordered, prov(hashfile()))
+    check(rc is not None and rc[2:6] == [in_ev, in_term, in_sess, in_man], "input digests invariant under session key order")
+    rd, _, _ = run(session(types), prov(hashfile(CVM)))
+    check(rd is not None and rd[3] != in_term and rd[4] == in_sess, "term digest tracks the term as written")
+    nonce_ev = [{"RawEv": ["AAAA"]}, {"EvidenceT_CONSTRUCTOR": "nonce_evt", "EvidenceT_BODY": 7}]
+    re_, _, ee = run(session(types), prov(hashfile()), evidence=nonce_ev)
+    check(re_ is not None and re_[2] != in_ev and re_[3] == in_term, f"evidence digest tracks the initial evidence ({ee[:120] if re_ is None else ''})")
+
+# --- 5: failure parity --------------------------------------------------
+_, _, e_bare = run(session(dict(types, nonesuch=EXT_NONE)), aspc("nonesuch", {}))
+_, _, e_prov = run(session(dict(types, nonesuch=EXT_NONE)), prov(aspc("nonesuch", {})))
+check("Unavailable" in e_bare and e_prov == e_bare, f"prov over an unregistered ASP fails exactly as the bare ASP ({e_prov[:100]})")
+r, _, e = run(session(types), prov(hashfile()), manifest=dict(MANIFEST, ASPS=["hashfile", "prov:asp", "prov:self"]))
+check(r is not None and len(r) == 8, f"a manifest listing prov:* ids is accepted ({e[:100] if r is None else ''})")
+r, _, e = run(session(types), aspc("prov:input", {"input": "policy"}))
+check(r is None and "unknown input 'policy'" in e, f"prov:input with an unknown input fails closed ({e[:100]})")
+r, _, e = run(session(types), aspc("prov:nonesuch", {}))
+check(r is None and "Unavailable" in e, f"an unknown prov: id fails closed ({e[:100]})")
+
+# --- 6: conflict rules ------------------------------------------------------
+r, _, e = run(session(dict(types, **{"prov:self": EXT_NONE}), {"prov:self": "goldenbytes_appr"}), prov(hashfile()))
+check(r is not None, f"repeating a built-in entry verbatim is accepted ({e[:120] if r is None else ''})")
+r, _, e = run(session(dict(types, **{"prov:self": REPL})), prov(hashfile()))
+check(r is None and "retypes 'prov:self'" in e, f"retyping prov:self is rejected ({e[:120]})")
+r, _, e = run(session(types, {"prov:asp": "sig_appr"}), prov(hashfile()))
+check(r is None and "appraisal dual of 'prov:asp'" in e, f"changing a prov dual is rejected ({e[:120]})")
+
+print("\nPASS" if not failures else f"\nFAIL ({len(failures)}): " + "; ".join(failures))
+sys.exit(0 if not failures else 1)

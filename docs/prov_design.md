@@ -170,8 +170,9 @@ canonical term decodes back.
 
 - **At process start**, before any ASP runs: parse manifest, session, term
   and initial evidence; hash the own executable through the OS; compute the
-  four input digests. These six values are fixed for the run and travel in
-  `CVM_Config` beside the manifest (`cc_term`, `cc_prov_static`).
+  four input digests. These six values (`Prov_Static`, Prov.v) are fixed for
+  the run and are closed over by the dispatcher the session compiler builds,
+  so the monad and its proofs are untouched.
 - **At intake**: `prov_elab` on the request term, above the monad. The core
   CVM runs the result; `copland_compile` has a failing arm for a `prov`
   node, which intake has removed. The `term` input digest is of the term as
@@ -326,12 +327,14 @@ built-in ids and params in `Built_In_Params.v`, the canonical printer
    `dispatch_id`, `meas`, `stack_term`, `measure`, `prov_elab`, the three
    facts of section 3, and examples: elaboration of `prov (hashfile -> !)`,
    the type `eval` predicts for it, nested blocks collapsing.
-2. manifest-tools: `prov t` recurses; pin.
-3. CVM: `CVM_Config` startup digests; `prov_elab` at intake and the failing
-   `copland_compile` arm; the `prov:*` dispatcher branch and
-   `digest_fs_location`; the built-in fragment and conflict rule; the FFI
-   port from the side-car branch. Twelve vacuous `prov` cases in
-   `Verification.v`.
+2. manifest-tools (done 2026-12-09, `feature/prov`): the generator
+   elaborates first; the place helpers recurse; pinned.
+3. CVM (done 2026-12-09, `feature/copland-provenance`): startup digests
+   (`Prov_Static`); `prov_elab` at intake and the failing `build_cvm` arm;
+   the `prov:*` dispatcher branch and `digest_fs_location`; the built-in
+   fragment and conflict rule; the hashing FFI ported from the side-car
+   branch; six vacuous `prov` cases in `Verification.v` (the other six close
+   by themselves); `test/prov_term.py`, 23 checks against asp-libs.
 4. Tests: `prov t -> !` for the cvm-mcp protocols against asp-libs; a
    repeated ASP; `@q[prov t]`; a `bpar` term; `cvm --canonical`.
 5. Tooling and pybb: rust-am-lib, vs-copland, cvm-mcp `term_prov`, pybb

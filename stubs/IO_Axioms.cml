@@ -1,4 +1,4 @@
-(* deps: Attestation_Session ID_Type Interface_JSON Interface_String_Vars Interface_Types JSON JSON_Stringifiable JSON_Type Manifest_TCs ResultMonad St Stringifiable System_Types Term_Defs_Core Term_Defs_Core_Typeclasses Coq_TextIO ExtractionPrelude $FFI.SocketFFI $FFI.SysFFI $JSON_Axioms *)
+(* deps: Attestation_Session ID_Type Interface_JSON Interface_String_Vars Interface_Types JSON JSON_Stringifiable JSON_Type Manifest_TCs ResultMonad St Stringifiable System_Types Term_Defs_Core Term_Defs_Core_Typeclasses Coq_TextIO ExtractionPrelude $FFI.SocketFFI $FFI.SysFFI $FFI.HashFFI $JSON_Axioms *)
 
 structure IO_Axioms = struct
  (** val make_network_request :
@@ -366,5 +366,27 @@ structure IO_Axioms = struct
      end
      end
    end
+
+
+ (** val digest_fs_location :
+     System_Types.coq_FS_Location -> (BS.coq_BS, string) ResultMonad.coq_Result **)
+  val digest_fs_location : (string -> (string, string) ResultMonad.coq_Result) =
+    (fn path =>
+      (ResultMonad.Coq_res (HashFFI.c_sha256_file path))
+      handle HashFFI.Exception e => ResultMonad.Coq_err e
+           | _ => ResultMonad.Coq_err ("digest_fs_location: unknown error hashing " ^ path))
+
+ (** val digest_string : string -> BS.coq_BS **)
+  val digest_string : (string -> string) = (fn s => HashFFI.c_sha256_bytes s)
+
+ (** val digest_self : unit -> (BS.coq_BS, string) ResultMonad.coq_Result **)
+  val digest_self : (unit -> (string, string) ResultMonad.coq_Result) =
+    (fn _ =>
+      (ResultMonad.Coq_res (HashFFI.c_sha256_self ()))
+      handle HashFFI.Exception e => ResultMonad.Coq_err e
+           | _ => ResultMonad.Coq_err "digest_self: unknown error")
+
+ (** val b64_encode_string : string -> BS.coq_BS **)
+  val b64_encode_string : (string -> string) = (fn s => HashFFI.c_b64_encode s)
 
 end

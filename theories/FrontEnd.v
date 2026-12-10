@@ -151,6 +151,10 @@ Extract Inlined Constant stdin_stream => "TextIO.stdIn".
    stdin is only consumed when --stdin mode is actually selected. *)
 Definition read_all_stdin (_ : unit) : string := TextIO.inputAll stdin_stream.
 
+(* Stdlib's string order is not extracted natively; JSON_Canonical sorts keys with it. *)
+Extract Inlined Constant String.leb =>
+  "(fn a => fn b => let fun go l1 l2 = case (l1, l2) of ([], _) => True | (_, []) => False | (c1 :: r1, c2 :: r2) => if Char.ord c1 < Char.ord c2 then True else if Char.ord c1 > Char.ord c2 then False else go r1 r2 in go (String.explode a) (String.explode b) end)".
+
 (* True iff [flag] appears in the argument list. Used to select --stdin mode. *)
 Fixpoint args_has_flag (flag : string) (l : list string) : bool :=
   match l with

@@ -1,8 +1,8 @@
 From RocqCandy Require Import All.
 From RocqJSON Require Import JSON.
-From CoplandSpec Require Import System_Types Interface.Interface.
+From CoplandSpec Require Import System_Types Interface.Interface Prov_Elab.
 From CoplandManifestTools Require Import Manifest.
-From CVM Require Import Impl St Session_Config_Compiler AM_Manager.
+From CVM Require Import Impl St Session_Config_Compiler AM_Manager Prov.
 From EasyBakeCakeML Require Import CakeML_Stdlib.All.
 
 Local Open Scope string_scope.
@@ -49,6 +49,11 @@ Definition handle_AM_request
   if (dec_eq action_str STR_RUN) then
     (* Run the protocol *)
     '(mkPRReq att_sess req_plc init_ev term) <- from_JSON jsreq ;;
+    (* A caller may not retype a prov:* id (Prov.v). *)
+    _ <- check_prov_context (ats_context att_sess) ;;
+    (* The startup values digest the inputs as written; the CVM runs the elaboration. *)
+    ps <- compute_prov_static (am_manager_manifest conf) att_sess term init_ev ;;
+    let term' := prov_elab term in
     (* Warn if the term contains bpar but no cvm_binary was provided.
        The CVM_Config monad reader carries cvm_binary to start_par_subprocess;
        no startup file is written (Option B). *)
@@ -63,13 +68,13 @@ Definition handle_AM_request
         end
       else tt
     in
-    let sc  := session_config_compiler conf att_sess in
+    let sc  := session_config_compiler conf att_sess ps in
     let cfg := mk_cvm_cfg sc
                  (am_manager_asp_bin conf)
                  (match cvm_binary_opt with Some b => b | None => "" end)
                  (am_manager_manifest conf) in
     let init_st := mk_st [] 0 in
-    let '(cvm_resp, _) := build_cvm init_ev term cfg init_st in
+    let '(cvm_resp, _) := build_cvm init_ev term' cfg init_st in
     match cvm_resp with
     | err e => err (CVM_Error_to_string e)
     | res ev => res (to_string (to_JSON (mkPRResp true ev)))
