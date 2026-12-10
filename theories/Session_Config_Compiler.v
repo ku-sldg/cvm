@@ -35,14 +35,12 @@ Definition generate_ASP_dispatcher `{HID : DecEq ID_Type} (am : Manifest) (al : 
     : (ASPCallback DispatcherErrors) :=
   (generate_ASP_dispatcher' am al aspBin ps). 
 
-(* [ps] holds the startup values the prov:* ids answer with.  The context is
-   the caller's plus the built-in prov fragment; handle_AM_request has
-   already rejected a caller context that conflicts with it. *)
+(* [ps]: the startup values the prov:* ids answer with. *)
 Definition session_config_compiler (conf : AM_Manager_Config) (ats : Attestation_Session) (ps : Prov_Static) : Session_Config :=
 let '(mkAM_Man_Conf man aspBin) := conf in
 {|
   session_plc := (Session_Plc ats) ;
-  session_context := merge_prov_context (ats_context ats) ;
+  session_context := (ats_context ats) ;
   asp_cb     := (generate_ASP_dispatcher man ats aspBin ps) ;
   plc_map     := (Plc_Mapping ats);
   pubkey_map  := (PubKey_Mapping ats);

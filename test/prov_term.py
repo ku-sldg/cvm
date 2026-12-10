@@ -175,9 +175,17 @@ check(r is None and "Unavailable" in e, f"an unknown prov: id fails closed ({e[:
 r, _, e = run(session(dict(types, **{"prov:self": EXT_NONE}), {"prov:self": "goldenbytes_appr"}), prov(hashfile()))
 check(r is not None, f"repeating a built-in entry verbatim is accepted ({e[:120] if r is None else ''})")
 r, _, e = run(session(dict(types, **{"prov:self": REPL})), prov(hashfile()))
-check(r is None and "retypes 'prov:self'" in e, f"retyping prov:self is rejected ({e[:120]})")
+check(r is None and "type for 'prov:self' is fixed" in e, f"retyping prov:self is rejected ({e[:120]})")
 r, _, e = run(session(types, {"prov:asp": "sig_appr"}), prov(hashfile()))
-check(r is None and "appraisal dual of 'prov:asp'" in e, f"changing a prov dual is rejected ({e[:120]})")
+check(r is None and "appraisal dual for 'prov:asp' is fixed" in e, f"changing a prov dual is rejected ({e[:120]})")
+r, _, e = run(session(dict(types, **{"prov:nonesuch": EXT_NONE})), prov(hashfile()))
+check(r is None and "unknown prov id 'prov:nonesuch'" in e, f"typing an unserved prov id is rejected ({e[:120]})")
+
+# --- 6b: bare prov:* ids in a term are served, never measured -------------------
+r, _, e = run(session(types), aspc("prov:self", {}))
+check(r is not None and r == [cvm_sha], f"a bare prov:self outside a block is served ({e[:100] if r is None else ''})")
+r, _, e = run(session(types), prov(lseq(aspc("prov:version", {}), hashfile())))
+check(r is not None and len(r) == 9 and r[8] == ver and r[6] == r[7] == hf_sha, f"a bare prov:version inside a block is not measured (6 + 1 + 2 slots, got {None if r is None else len(r)}) {e[:100] if r is None else ''}")
 
 # --- 7: cvm --canonical ----------------------------------------------------
 p = invoke(session(types), prov(hashfile()), extra=["--canonical"])

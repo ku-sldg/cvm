@@ -90,51 +90,34 @@ Definition prov_dispatch (am : Manifest) (aspBin : FS_Location) (ps : Prov_Stati
     res [d]
   else err Unavailable.
 
-(** * The session context the CVM runs with: the built-in fragment first, so
-    lookups find it, then the caller's entries for all other ids. *)
-Definition drop_prov_entries {B : Type} (m : Map ASP_ID B) : Map ASP_ID B :=
-  filter (fun '(k, _) => negb (is_prov_asp k)) m.
-
-Definition merge_prov_context (G : GlobalContext) : GlobalContext :=
-  {| asp_types := List.app prov_builtin_types (drop_prov_entries (asp_types G)) ;
-     asp_comps := List.app prov_builtin_comps (drop_prov_entries (asp_comps G)) |}.
-
-(** A caller may repeat a built-in entry verbatim but may not retype a prov:*
-    id, change its dual, or type one this release does not serve. *)
-Fixpoint check_prov_types (l : Map ASP_ID EvSig) : Result unit string :=
+(** * The context the CVM runs with.  The caller writes the context, but the
+    prov:* entries are the CVM's: it supplies them, accepts a caller's copy
+    only verbatim, and refuses a different entry or an id this release does
+    not serve (the input:session digest is over the session as written, so a
+    silent substitution would misdescribe the run).  Idempotent, since the
+    merged session is forwarded to bpar subprocesses and remote places. *)
+Fixpoint merge_prov_map {B : Type} (eqb : B -> B -> bool) (what : string)
+    (builtin : Map ASP_ID B) (l : Map ASP_ID B) : Result (Map ASP_ID B) string :=
   match l with
-  | [] => res tt
+  | [] => res []
   | (k, v) :: rest =>
       if is_prov_asp k then
-        match prov_builtin_types ![ k ] with
-        | None => err ("session types unknown prov id '" ++ k ++ "'")
+        match builtin ![ k ] with
+        | None => err ("session names unknown prov id '" ++ k ++ "'")
         | Some v' =>
-            if dec_eq (to_JSON v) (to_JSON v')
-            then check_prov_types rest
-            else err ("session retypes '" ++ k ++ "'; its type is fixed by the CVM release")
+            if eqb v v' then merge_prov_map eqb what builtin rest
+            else err ("session " ++ what ++ " for '" ++ k ++ "' is fixed by the CVM release")
         end
-      else check_prov_types rest
+      else (m <- merge_prov_map eqb what builtin rest ;; res ((k, v) :: m))
   end.
 
-Fixpoint check_prov_comps (l : Map ASP_ID ASP_ID) : Result unit string :=
-  match l with
-  | [] => res tt
-  | (k, v) :: rest =>
-      if is_prov_asp k then
-        match prov_builtin_comps ![ k ] with
-        | None => err ("session gives a dual for unknown prov id '" ++ k ++ "'")
-        | Some v' =>
-            if dec_eq v v'
-            then check_prov_comps rest
-            else err ("session changes the appraisal dual of '" ++ k ++ "' to '" ++ v
-                      ++ "'; it is fixed to '" ++ v' ++ "'")
-        end
-      else check_prov_comps rest
-  end.
-
-Definition check_prov_context (G : GlobalContext) : Result unit string :=
-  _ <- check_prov_types (asp_types G) ;;
-  check_prov_comps (asp_comps G).
+Definition merge_prov_context (G : GlobalContext) : Result GlobalContext string :=
+  types <- merge_prov_map (fun a b => if dec_eq (to_JSON a) (to_JSON b) then true else false)
+             "type" prov_builtin_types (asp_types G) ;;
+  comps <- merge_prov_map (fun a b => if dec_eq a b then true else false)
+             "appraisal dual" prov_builtin_comps (asp_comps G) ;;
+  res {| asp_types := List.app prov_builtin_types types ;
+         asp_comps := List.app prov_builtin_comps comps |}.
 
 Local Close Scope map_scope.
 Local Close Scope string_scope.

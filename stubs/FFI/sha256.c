@@ -1,4 +1,4 @@
-/* Minimal SHA-256 (FIPS 180-4) and base64 for the CVM side-car hashing FFI. */
+/* Minimal SHA-256 (FIPS 180-4) and base64 for the CVM's provenance digests (hash_ffi.c). */
 #include "sha256.h"
 #include <string.h>
 
