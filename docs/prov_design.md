@@ -194,7 +194,10 @@ canonical term decodes back.
 `@q[prov t]` needs nothing of q beyond the same CVM: the parent elaborates
 the whole term, so q receives a core subterm whose `prov:*` nodes it
 executes as reserved dispatches against its own startup values and files.
-`bpar` likewise: the child process receives a core branch.
+`bpar` likewise: the child process receives a core branch. In both cases
+the forwarded session is the parent's compiled one, fragment merged, which
+q's conflict check accepts verbatim; q's `term` and `session` digests are
+therefore of what q received, not of the requester's inputs.
 
 ## 6. The evidence
 
@@ -335,8 +338,12 @@ built-in ids and params in `Built_In_Params.v`, the canonical printer
    fragment and conflict rule; the hashing FFI ported from the side-car
    branch; six vacuous `prov` cases in `Verification.v` (the other six close
    by themselves); `test/prov_term.py`, 23 checks against asp-libs.
-4. Tests: `prov t -> !` for the cvm-mcp protocols against asp-libs; a
-   repeated ASP; `@q[prov t]`; a `bpar` term; `cvm --canonical`.
+4. Tests (done 2026-12-09, `test/prov_term.py`, 37 checks): a repeated
+   ASP; nesting; `@q[prov t]` and `prov (@q[t])` against a second place run
+   by cvm-mcp's `am_place.py`; `bpar` with the block outside and inside the
+   branches; `cvm --canonical` with each line's sha256 matching its slot.
+   `prov t -> !` over the cvm-mcp protocols moves to step 5 with the
+   `term_prov` builder.
 5. Tooling and pybb: rust-am-lib, vs-copland, cvm-mcp `term_prov`, pybb
    ledger reader and blessing with decision 5 and the four canonical input
    blobs of section 8a.
