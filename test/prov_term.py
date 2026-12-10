@@ -13,10 +13,9 @@ One real CVM run per case:
      and track the term and the initial evidence;
   5. a prov block over an unregistered ASP fails Unavailable, as the bare ASP would;
   6. the caller may repeat a built-in entry verbatim but not retype it;
-  7. cvm --canonical prints the four inputs, each with its digest, the prov:input slots;
-  8. bpar: a block over both branches, and a block inside the subprocess branch,
+  7. bpar: a block over both branches, and a block inside the subprocess branch,
      each measured by the CVM that runs it;
-  9. @q[prov t] and prov (@q[t]) against a second place served by cvm-mcp's
+  8. @q[prov t] and prov (@q[t]) against a second place served by cvm-mcp's
      am_place.py (skipped if pyzmq is missing).
 """
 import base64, hashlib, json, os, subprocess, sys, tempfile
@@ -187,23 +186,7 @@ check(r is not None and r == [cvm_sha], f"a bare prov:self outside a block is se
 r, _, e = run(session(types), prov(lseq(aspc("prov:version", {}), hashfile())))
 check(r is not None and len(r) == 9 and r[8] == ver and r[6] == r[7] == hf_sha, f"a bare prov:version inside a block is not measured (6 + 1 + 2 slots, got {None if r is None else len(r)}) {e[:100] if r is None else ''}")
 
-# --- 7: cvm --canonical ----------------------------------------------------
-p = invoke(session(types), prov(hashfile()), extra=["--canonical"])
-lines = p.stdout.strip().splitlines()
-ORDER = ("manifest", "session", "term", "evidence")
-canon = dict(zip(ORDER, lines[-8::2])) if p.returncode == 0 and len(lines) >= 8 else None
-digests = dict(zip(ORDER, lines[-7::2])) if canon else None
-check(canon is not None and all(json.loads(v) is not None for v in canon.values()),
-      f"--canonical prints the four inputs, one JSON value per line, each followed by its digest ({(p.stderr or p.stdout)[:120] if canon is None else ''})")
-if canon and rawev:
-    check([sha_b64(canon[k].encode()) for k in ("evidence", "term", "session", "manifest")] == [in_ev, in_term, in_sess, in_man],
-          "sha256 of each canonical input equals its prov:input slot")
-    check([digests[k] for k in ("evidence", "term", "session", "manifest")] == [in_ev, in_term, in_sess, in_man],
-          "the printed digests are the prov:input slots")
-    check(json.loads(canon["term"]) == prov(hashfile()), "canonical term parses back to the term as written")
-    check(list(json.loads(canon["session"]).keys()) == sorted(json.loads(canon["session"]).keys()), "canonical session keys are sorted")
-
-# --- 8: bpar ----------------------------------------------------------------
+# --- 7: bpar ----------------------------------------------------------------
 cvm_bin = ["--cvm_binary", CVM]
 r, et8, e = run(session(types), prov(bpar("both_paths", hashfile(), hashfile(CVM))), extra=cvm_bin)
 # the stack sits beside the bpar, so both_paths hands each branch the (empty) evidence as written
@@ -218,7 +201,7 @@ if r:
     check(left[4] != right[4] and left[3] != right[3] and left[5] == right[5] and left[2] == right[2],
           "the subprocess digests the inputs it received: its branch term and the compiled session; evidence and manifest agree")
 
-# --- 9: @q[prov t] -----------------------------------------------------------
+# --- 8: @q[prov t] -----------------------------------------------------------
 try:
     import zmq  # noqa: F401
     have_zmq = True

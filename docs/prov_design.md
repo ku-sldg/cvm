@@ -280,34 +280,30 @@ fold a `(meas a) < a` split back to `a` when showing an evidence type.
 
 Every `prov:*` value is a hash, so a package alone lets a consumer
 recognise the right inputs, never recover them. Reproduction is made
-possible by archiving each input in exactly the form the CVM hashed it, so
-the value is the file's sha256 and therefore its name.
+possible by archiving the four inputs and re-running them.
 
-- The CVM gains a read-only command, `cvm --canonical <request> <manifest>`,
-  printing the parsed manifest, session, term and initial evidence in the
-  canonical form the input digests are computed over, each line followed by
-  its base64 sha256 (2026-12-09): a reader that only compares slot values
-  never hashes anything itself; one that archives takes the lines.
-- The writer (the pybb installation that ran the CVM) stores those four
-  files as content-addressed blobs, `~/.pybb/blobs/<sha256>.json` locally
-  and `blobs/<sha256>.json` in the evidence repository once pushed, and the
-  bundle record's `request` member states, per input, the hash and both
-  locations (`BlobRef`, as for the package). `request` grows from three
-  blobs to four (`evidence` added) and its hashes become the CVM's.
+- The writer (the pybb installation that ran the CVM) stores the manifest,
+  session, term and initial evidence it sent as content-addressed blobs,
+  `~/.pybb/blobs/<sha256>.json` locally and `blobs/<sha256>.json` in the
+  evidence repository once pushed; the bundle record's `request` member
+  states, per input, the hash and both locations (`BlobRef`, as for the
+  package). The hash names the bytes; the `input:*` slot is in the package.
 - **The split stays**: the ledger (immudb) holds records, hashes and
   locations, never contents; the evidence repository holds the bytes;
   `mirror` records witness pushes. The `prov:*` values are not copied onto
-  the record; the `request` hashes equal them up to hex/base64 encoding.
-- A consumer starting from a record resolves each blob by stated location
-  and checks its sha256; one starting from a package alone fetches
-  `blobs/<value>.json` directly. Feeding the four files and binaries
-  matching the `prov:asp` nodes to its own CVM reproduces every `prov:*`
-  value exactly (and the evidence type, by `eval`); the nonce and signature
-  differ, as they must.
-- Prerequisite, done: the canonical printing must parse as input. The
-  decoders for `Term` and `EvidenceT` constructor objects find the body by
-  key (copland-spec `fix/order-insensitive-decoders`, PR #4, 2026-12-08,
-  pinned into the opam switch from `~/Claude_workspace/copland-spec`).
+  the record.
+- A consumer resolves each blob by stated location, checks its sha256, and
+  feeds the four to its own CVM as a request. The `input:*` slots depend
+  only on the parsed values (section 4: keys sorted), so the re-run
+  reproduces them exactly, with `self` and `version` disclosing whether it
+  is the same release; with binaries matching the `prov:asp` nodes it
+  reproduces every `prov:*` value (and the evidence type, by `eval`). The
+  nonce and signature differ, as they must. No reader hashes anything.
+- A `cvm --canonical` mode that reprinted the inputs with their digests
+  (2026-12-09) was removed 2026-12-10: a run of the archived request gives
+  the same digests through the normal path.
+- The decoders for `Term` and `EvidenceT` constructor objects find the body
+  by key (copland-spec PR #4, 2026-12-08), so a reprinted input parses.
 - Blobs are shared by content across runs. An appraisal's `evidence` blob
   duplicates bytes the input bundle already archived in pybb's gzip form;
   accepted for now.
@@ -381,16 +377,16 @@ built-in ids and params in `Built_In_Params.v`, the canonical printer
 4. Tests (done 2026-12-09, `test/prov_term.py`, 37 checks): a repeated
    ASP; nesting; `@q[prov t]` and `prov (@q[t])` against a second place run
    by cvm-mcp's `am_place.py`; `bpar` with the block outside and inside the
-   branches; `cvm --canonical` with each line's sha256 matching its slot.
+   branches.
    `prov t -> !` over the cvm-mcp protocols moves to step 5 with the
    `term_prov` builder.
 5. Tooling and pybb (done 2026-12-09): rust-am-lib `feature/prov`
    (`Term::prov`, `prov::prov_elab`, tests); cvm-mcp `feature/prov`
    (`term_prov`, `run_protocol(prov=)`, `scripts/prov_sweep.py`);
-   vs-copland deferred; `--canonical` prints digests; pybb `ledger` branch
+   vs-copland deferred; pybb `ledger` branch
    per `pybb/docs/ledger_plan.md` section U: schema v4, `prov` policy,
    `ledger_prov.py` (reference, blessing, `verify_prov`, `reproduce`), the
-   four canonical input blobs of section 8a, `pybb2` recreated. Verified
+   four input blobs of section 8a, `pybb2` recreated. Verified
    shapes: the measurement `prov (M) -> !`; the appraisal wraps its nonce
    after `APPR` (`prov (APPR)` fails: `APPR` judges the block's own events
    with no golden; `CPY` is not decoded).
