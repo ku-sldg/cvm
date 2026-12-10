@@ -85,7 +85,7 @@ Definition canonical_arg_spec : arg_spec := {|
   arg_name := "canonical";
   arg_kind := ArgFlag;
   arg_required := false;
-  arg_help := "Print the manifest, session, term and evidence in the canonical form the prov:input digests are over, and exit.";
+  arg_help := "Print the manifest, session, term and evidence in the canonical form the prov:input digests are over, each followed by its digest, and exit.";
   arg_default := None
 |}.
 

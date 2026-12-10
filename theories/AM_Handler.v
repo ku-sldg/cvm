@@ -2,7 +2,7 @@ From RocqCandy Require Import All.
 From RocqJSON Require Import JSON.
 From CoplandSpec Require Import System_Types Interface.Interface Prov_Elab.
 From CoplandManifestTools Require Import Manifest.
-From CVM Require Import Impl St Session_Config_Compiler AM_Manager Prov.
+From CVM Require Import Impl St Session_Config_Compiler AM_Manager Prov IO_Axioms.
 From EasyBakeCakeML Require Import CakeML_Stdlib.All.
 
 Local Open Scope string_scope.
@@ -36,18 +36,22 @@ Definition build_startup_json
     ("att_sess",    to_JSON att_sess)
   ].
 
-(* [cvm --canonical]: the four inputs, one per line in the order manifest,
-   session, term, evidence, as the bytes their prov:input digests are over.
-   (The JSON printer does not escape quotes, so they cannot nest in JSON.) *)
+(* [cvm --canonical]: the four inputs in the order manifest, session, term,
+   evidence, each canonical line followed by its base64 sha256, the value of
+   the corresponding prov:input slot. *)
+Definition canonical_line {A} `{Jsonifiable A} (x : A) : string :=
+  let c := canonical_string x in
+  String.concat TextIO.newline [ c ; to_string (digest_string c) ].
+
 Definition canonical_inputs (conf : AM_Manager_Config) (reqstr : string)
     : Result string string :=
   jsreq <- from_string reqstr ;;
   '(mkPRReq att_sess _ init_ev term) <- from_JSON jsreq ;;
   res (String.concat TextIO.newline [
-    canonical_string (am_manager_manifest conf) ;
-    canonical_string att_sess ;
-    canonical_string term ;
-    canonical_string init_ev ]).
+    canonical_line (am_manager_manifest conf) ;
+    canonical_line att_sess ;
+    canonical_line term ;
+    canonical_line init_ev ]).
 
 (* Processes the request given by [reqstr] and returns a string (json response) value.
    [cvm_binary_opt] is the path to the CVM binary used to spawn parallel subprocess
