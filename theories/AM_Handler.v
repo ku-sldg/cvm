@@ -36,6 +36,19 @@ Definition build_startup_json
     ("att_sess",    to_JSON att_sess)
   ].
 
+(* [cvm --canonical]: the four inputs, one per line in the order manifest,
+   session, term, evidence, as the bytes their prov:input digests are over.
+   (The JSON printer does not escape quotes, so they cannot nest in JSON.) *)
+Definition canonical_inputs (conf : AM_Manager_Config) (reqstr : string)
+    : Result string string :=
+  jsreq <- from_string reqstr ;;
+  '(mkPRReq att_sess _ init_ev term) <- from_JSON jsreq ;;
+  res (String.concat TextIO.newline [
+    canonical_string (am_manager_manifest conf) ;
+    canonical_string att_sess ;
+    canonical_string term ;
+    canonical_string init_ev ]).
+
 (* Processes the request given by [reqstr] and returns a string (json response) value.
    [cvm_binary_opt] is the path to the CVM binary used to spawn parallel subprocess
    instances when the term contains a bpar node. *)

@@ -12,7 +12,12 @@ One real CVM run per case:
   4. the input digests are deterministic, invariant under session key order,
      and track the term and the initial evidence;
   5. a prov block over an unregistered ASP fails Unavailable, as the bare ASP would;
-  6. the caller may repeat a built-in entry verbatim but not retype it.
+  6. the caller may repeat a built-in entry verbatim but not retype it;
+  7. cvm --canonical prints the four inputs whose sha256 are the prov:input slots;
+  8. bpar: a block over both branches, and a block inside the subprocess branch,
+     each measured by the CVM that runs it;
+  9. @q[prov t] and prov (@q[t]) against a second place served by cvm-mcp's
+     am_place.py (skipped if pyzmq is missing).
 """
 import base64, hashlib, json, os, subprocess, sys, tempfile
 
@@ -56,14 +61,26 @@ def hashfile(path=HASHFILE):
     return aspc("hashfile", {"filepath": path, "env_var": ""})
 
 
-def run(sess, term, manifest=MANIFEST, evidence=MT):
+def att(q, t):
+    return {"TERM_CONSTRUCTOR": "att", "TERM_BODY": [q, t]}
+
+
+def bpar(path, a, b):
+    return {"TERM_CONSTRUCTOR": "bpar", "TERM_BODY": [path, a, b]}
+
+
+def invoke(sess, term, manifest=MANIFEST, evidence=MT, extra=()):
     req = {"TYPE": "REQUEST", "ACTION": "RUN", "ATTESTATION_SESSION": sess, "REQ_PLC": "P0",
            "EVIDENCE": evidence, "TERM": term}
     mp, rp = f"{TMP}/manifest.json", f"{TMP}/request.json"
     json.dump(manifest, open(mp, "w")); json.dump(req, open(rp, "w"))
-    p = subprocess.run([CVM, "--manifest_file", mp, "--req_file", rp, "--asp_bin", ASP_BIN,
-                        "--log_level", "Info"], capture_output=True, text=True,
-                       stdin=subprocess.DEVNULL, timeout=120)
+    return subprocess.run([CVM, "--manifest_file", mp, "--req_file", rp, "--asp_bin", ASP_BIN,
+                           "--log_level", "Info", *extra], capture_output=True, text=True,
+                          stdin=subprocess.DEVNULL, timeout=120)
+
+
+def run(sess, term, manifest=MANIFEST, evidence=MT, extra=()):
+    p = invoke(sess, term, manifest, evidence, extra)
     out = p.stdout.strip().splitlines()
     if p.returncode != 0 or not out or not out[-1].startswith("{"):
         return None, None, (p.stderr.strip() or p.stdout.strip())
@@ -161,6 +178,70 @@ r, _, e = run(session(dict(types, **{"prov:self": REPL})), prov(hashfile()))
 check(r is None and "retypes 'prov:self'" in e, f"retyping prov:self is rejected ({e[:120]})")
 r, _, e = run(session(types, {"prov:asp": "sig_appr"}), prov(hashfile()))
 check(r is None and "appraisal dual of 'prov:asp'" in e, f"changing a prov dual is rejected ({e[:120]})")
+
+# --- 7: cvm --canonical ----------------------------------------------------
+p = invoke(session(types), prov(hashfile()), extra=["--canonical"])
+lines = p.stdout.strip().splitlines()
+canon = dict(zip(("manifest", "session", "term", "evidence"), lines[-4:])) if p.returncode == 0 and len(lines) >= 4 else None
+check(canon is not None and all(json.loads(v) is not None for v in canon.values()),
+      f"--canonical prints the four inputs, one JSON value per line ({(p.stderr or p.stdout)[:120] if canon is None else ''})")
+if canon and rawev:
+    check([sha_b64(canon[k].encode()) for k in ("evidence", "term", "session", "manifest")] == [in_ev, in_term, in_sess, in_man],
+          "sha256 of each canonical input equals its prov:input slot")
+    check(json.loads(canon["term"]) == prov(hashfile()), "canonical term parses back to the term as written")
+    check(list(json.loads(canon["session"]).keys()) == sorted(json.loads(canon["session"]).keys()), "canonical session keys are sorted")
+
+# --- 8: bpar ----------------------------------------------------------------
+cvm_bin = ["--cvm_binary", CVM]
+r, et8, e = run(session(types), prov(bpar("both_paths", hashfile(), hashfile(CVM))), extra=cvm_bin)
+# both_paths hands each branch the six stack slots, so each pair sits over its own copy
+check(r is not None and len(r) == 16, f"prov over a bpar measures both branches (2 + 6 per branch = 16 slots, got {None if r is None else len(r)}) {e[:120] if r is None else ''}")
+if r:
+    check(r[0] == r[1] == hf_sha and r[8] == hf_sha and r[9] == cvm_sha, "each branch: its measurement beside its ASP, over the stack slots")
+r, _, e = run(session(types), bpar("both_paths", prov(hashfile()), prov(hashfile())), extra=cvm_bin)
+check(r is not None and len(r) == 16, f"a block in each bpar branch gives two stacks (16 slots, got {None if r is None else len(r)}) {e[:120] if r is None else ''}")
+if r:
+    left, right = r[:8], r[8:]
+    check(left[7] == right[7] == cvm_sha, "the subprocess reports the same prov:self as its parent")
+    check(left[3] != right[3] and left[4] != right[4] and left[2] == right[2] and left[5] == right[5],
+          "the subprocess digests the inputs it received: its branch term and the compiled session; evidence and manifest agree")
+
+# --- 9: @q[prov t] -----------------------------------------------------------
+try:
+    import zmq  # noqa: F401
+    have_zmq = True
+except ImportError:
+    have_zmq = False
+if have_zmq:
+    import time
+    PORT = 8099
+    place_manifest = f"{TMP}/manifest_p1.json"
+    json.dump(MANIFEST, open(place_manifest, "w"))
+    env = dict(os.environ, CVM_BINARY=CVM)
+    place = subprocess.Popen([sys.executable, f"{WS}/cvm-mcp/am_place.py", "--port", str(PORT),
+                              "--manifest", place_manifest, "--asp_bin", ASP_BIN, "--place", "P1"],
+                             env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(1.5)
+    try:
+        sess_q = session(types)
+        sess_q["Plc_Mapping"] = {"P1": f"localhost:{PORT}"}
+        r, et9, e = run(sess_q, att("P1", prov(hashfile())))
+        check(r is not None and len(r) == 8, f"@P1[prov t]: q runs the elaborated block (8 slots, got {None if r is None else len(r)}) {e[:160] if r is None else ''}")
+        if r:
+            check(r[7] == cvm_sha and r[0] == r[1] == hf_sha, "q's prov:self and prov:asp are q's own binaries (same install here)")
+            check(r[3] != in_term, "q digests the term it received, the core subterm")
+        r, _, e = run(sess_q, prov(att("P1", hashfile())))
+        check(r is not None and len(r) == 8, f"prov (@P1[t]): stack here, measurement at q (8 slots, got {None if r is None else len(r)}) {e[:160] if r is None else ''}")
+        if r:
+            check(r[0] == hf_sha and r[7] == cvm_sha, "measure recursed into the att: q measured hashfile")
+    finally:
+        place.terminate()
+        try:
+            place.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            place.kill()
+else:
+    print("SKIP @q cases: pyzmq not installed")
 
 print("\nPASS" if not failures else f"\nFAIL ({len(failures)}): " + "; ".join(failures))
 sys.exit(0 if not failures else 1)

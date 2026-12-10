@@ -81,6 +81,14 @@ Definition request_file_arg_spec : arg_spec := {|
   arg_default := None
 |}.
 
+Definition canonical_arg_spec : arg_spec := {|
+  arg_name := "canonical";
+  arg_kind := ArgFlag;
+  arg_required := false;
+  arg_help := "Print the manifest, session, term and evidence in the canonical form the prov:input digests are over, and exit.";
+  arg_default := None
+|}.
+
 Definition cvm_binary_arg_spec : arg_spec := {|
   arg_name := "cvm_binary";
   arg_kind := ArgOption;
@@ -204,7 +212,7 @@ Definition cvm_front_end : unit :=
   let args_spec :=
     [log_level_arg_spec; manifest_arg_spec; manifest_file_arg_spec;
      asp_bin_arg_spec; request_arg_spec; request_file_arg_spec;
-     cvm_binary_arg_spec] in
+     cvm_binary_arg_spec; canonical_arg_spec] in
   let runtime := (
     args_res <- gather_args_stub comname comargs args_spec ;;
     (* let _ := log Debug Debug (to_string args_res) in *)
@@ -274,7 +282,11 @@ Definition cvm_front_end : unit :=
       | false, false => err "Request argument is required. Please provide either --req or --req_file."
       end ;;
     (* Actually process the request *)
-    handle_AM_request am_manager_conf cvm_binary_opt request_str
+    match args_res ![ "canonical" ] with
+    | Some arg => if arg_found arg then canonical_inputs am_manager_conf request_str
+                  else handle_AM_request am_manager_conf cvm_binary_opt request_str
+    | None => handle_AM_request am_manager_conf cvm_binary_opt request_str
+    end
   ) in
   match runtime with
   | res resp_str => TextIO.printLn resp_str

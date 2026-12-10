@@ -34,9 +34,13 @@ Record Prov_Static := mkProvStatic {
   ps_evidence : BS ;
 }.
 
-(* The CVM's own printing of a parsed input, keys sorted (JSON_Canonical.v). *)
+(* The CVM's own printing of a parsed input, keys sorted (JSON_Canonical.v):
+   the bytes the input digests are over, and what [cvm --canonical] prints. *)
+Definition canonical_string {A} `{Jsonifiable A} (x : A) : string :=
+  to_string (JSON_canonicalize (to_JSON x)).
+
 Definition canonical_digest {A} `{Jsonifiable A} (x : A) : BS :=
-  digest_string (to_string (JSON_canonicalize (to_JSON x))).
+  digest_string (canonical_string x).
 
 (* [t] and [e] are the request's term and evidence as written, before elaboration. *)
 Definition compute_prov_static (am : Manifest) (ats : Attestation_Session)
