@@ -125,40 +125,40 @@ hf_sha = sha_b64(open(HASHFILE, "rb").read())
 rawev, et, err = run(session(types), prov(hashfile()))
 check(rawev is not None, f"prov (hashfile) runs with no prov:* typing supplied ({err[:200] if rawev is None else ''})")
 if rawev:
-    check(len(rawev) == 8, f"RawEv has 8 slots: meas, hashfile, six stack (got {len(rawev)})")
-    meas, hf, in_ev, in_term, in_sess, in_man, ver, self_ = rawev
+    check(len(rawev) == 8, f"RawEv has 8 slots: six stack, meas, hashfile (got {len(rawev)})")
+    self_, ver, in_man, in_sess, in_term, in_ev, meas, hf = rawev
     check(self_ == cvm_sha, "prov:self == sha256(cvm binary)")
     check(meas == hf == hf_sha, "prov:asp hashfile == hashfile's digest of itself == sha256(hashfile)")
     check(base64.b64decode(ver).decode() == "0.6.0", f"prov:version decodes to the release ({base64.b64decode(ver)!r})")
     check(all(len(x) == 44 for x in (in_ev, in_term, in_sess, in_man)), "input digests are 44-char base64")
     ids = asp_ids(et)
-    check([i for i, _ in ids][:2] == ["prov:asp", "hashfile"] and ids[0][1] == {"asp": "hashfile"},
-          f"type: (meas hashfile) beside hashfile, args name the target ({ids[:2]})")
+    check([i for i, _ in ids][6:] == ["prov:asp", "hashfile"] and ids[6][1] == {"asp": "hashfile"},
+          f"type: the stack, then (meas hashfile) beside hashfile, args name the target ({ids[6:]})")
     check([i for i, _ in ids].count("prov:input") == 4, "type: four prov:input nodes")
 
     # --- 3: repetition and nesting ------------------------------------------
     r2, et2, e2 = run(session(types), prov(lseq(hashfile(), hashfile(CVM))))
     check(r2 is not None and len(r2) == 10, f"two occurrences give two pairs (10 slots, got {None if r2 is None else len(r2)})")
     if r2:
-        check(r2[0] == hf_sha and r2[1] == cvm_sha and r2[2] == hf_sha and r2[3] == hf_sha,
+        check(r2[6] == hf_sha and r2[7] == cvm_sha and r2[8] == hf_sha and r2[9] == hf_sha,
               "each occurrence has its own measurement beside it")
     r3, _, _ = run(session(types), prov(prov(hashfile())))
-    check(r3 is not None and len(r3) == 8 and r3[0] == meas, "nested prov collapses to one block")
+    check(r3 is not None and len(r3) == 8 and r3[6] == meas, "nested prov collapses to one block")
     r4, _, _ = run(session(types), lseq(prov(hashfile()), hashfile()))
     check(r4 is not None and len(r4) == 9 and r4[0] == hf_sha, "an ASP outside the block is not measured")
 
     # --- 4: input digests ---------------------------------------------------
     rb, _, _ = run(session(types), prov(hashfile()))
-    check(rb is not None and rb[2:6] == [in_ev, in_term, in_sess, in_man], "input digests deterministic across runs")
+    check(rb is not None and rb[2:6] == [in_man, in_sess, in_term, in_ev], "input digests deterministic across runs")
     reordered = session(types, order=["Session_Context", "PubKey_Mapping", "Plc_Mapping", "Session_Plc"])
     reordered["Session_Context"] = {"ASP_Comps": {}, "ASP_Types": types}
     rc, _, _ = run(reordered, prov(hashfile()))
-    check(rc is not None and rc[2:6] == [in_ev, in_term, in_sess, in_man], "input digests invariant under session key order")
+    check(rc is not None and rc[2:6] == [in_man, in_sess, in_term, in_ev], "input digests invariant under session key order")
     rd, _, _ = run(session(types), prov(hashfile(CVM)))
-    check(rd is not None and rd[3] != in_term and rd[4] == in_sess, "term digest tracks the term as written")
+    check(rd is not None and rd[4] != in_term and rd[3] == in_sess, "term digest tracks the term as written")
     nonce_ev = [{"RawEv": ["AAAA"]}, {"EvidenceT_CONSTRUCTOR": "nonce_evt", "EvidenceT_BODY": 7}]
     re_, _, ee = run(session(types), prov(hashfile()), evidence=nonce_ev)
-    check(re_ is not None and re_[2] != in_ev and re_[3] == in_term, f"evidence digest tracks the initial evidence ({ee[:120] if re_ is None else ''})")
+    check(re_ is not None and re_[5] != in_ev and re_[4] == in_term, f"evidence digest tracks the initial evidence ({ee[:120] if re_ is None else ''})")
 
 # --- 5: failure parity --------------------------------------------------
 _, _, e_bare = run(session(dict(types, nonesuch=EXT_NONE)), aspc("nonesuch", {}))
@@ -198,16 +198,16 @@ if canon and rawev:
 # --- 8: bpar ----------------------------------------------------------------
 cvm_bin = ["--cvm_binary", CVM]
 r, et8, e = run(session(types), prov(bpar("both_paths", hashfile(), hashfile(CVM))), extra=cvm_bin)
-# both_paths hands each branch the six stack slots, so each pair sits over its own copy
-check(r is not None and len(r) == 16, f"prov over a bpar measures both branches (2 + 6 per branch = 16 slots, got {None if r is None else len(r)}) {e[:120] if r is None else ''}")
+# the stack sits beside the bpar, so both_paths hands each branch the (empty) evidence as written
+check(r is not None and len(r) == 10, f"prov over a bpar measures both branches (6 + 2 + 2 = 10 slots, got {None if r is None else len(r)}) {e[:120] if r is None else ''}")
 if r:
-    check(r[0] == r[1] == hf_sha and r[8] == hf_sha and r[9] == cvm_sha, "each branch: its measurement beside its ASP, over the stack slots")
+    check(r[6] == r[7] == hf_sha and r[8] == hf_sha and r[9] == cvm_sha, "each branch: its measurement beside its ASP, after the one stack")
 r, _, e = run(session(types), bpar("both_paths", prov(hashfile()), prov(hashfile())), extra=cvm_bin)
 check(r is not None and len(r) == 16, f"a block in each bpar branch gives two stacks (16 slots, got {None if r is None else len(r)}) {e[:120] if r is None else ''}")
 if r:
     left, right = r[:8], r[8:]
-    check(left[7] == right[7] == cvm_sha, "the subprocess reports the same prov:self as its parent")
-    check(left[3] != right[3] and left[4] != right[4] and left[2] == right[2] and left[5] == right[5],
+    check(left[0] == right[0] == cvm_sha, "the subprocess reports the same prov:self as its parent")
+    check(left[4] != right[4] and left[3] != right[3] and left[5] == right[5] and left[2] == right[2],
           "the subprocess digests the inputs it received: its branch term and the compiled session; evidence and manifest agree")
 
 # --- 9: @q[prov t] -----------------------------------------------------------
@@ -232,12 +232,12 @@ if have_zmq:
         r, et9, e = run(sess_q, att("P1", prov(hashfile())))
         check(r is not None and len(r) == 8, f"@P1[prov t]: q runs the elaborated block (8 slots, got {None if r is None else len(r)}) {e[:160] if r is None else ''}")
         if r:
-            check(r[7] == cvm_sha and r[0] == r[1] == hf_sha, "q's prov:self and prov:asp are q's own binaries (same install here)")
-            check(r[3] != in_term, "q digests the term it received, the core subterm")
+            check(r[0] == cvm_sha and r[6] == r[7] == hf_sha, "q's prov:self and prov:asp are q's own binaries (same install here)")
+            check(r[4] != in_term, "q digests the term it received, the core subterm")
         r, _, e = run(sess_q, prov(att("P1", hashfile())))
         check(r is not None and len(r) == 8, f"prov (@P1[t]): stack here, measurement at q (8 slots, got {None if r is None else len(r)}) {e[:160] if r is None else ''}")
         if r:
-            check(r[0] == hf_sha and r[7] == cvm_sha, "measure recursed into the att: q measured hashfile")
+            check(r[6] == hf_sha and r[0] == cvm_sha, "measure recursed into the att: q measured hashfile")
     finally:
         place.terminate()
         try:
