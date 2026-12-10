@@ -1,8 +1,8 @@
 From RocqCandy Require Import All.
 From RocqJSON Require Import JSON.
-From CoplandSpec Require Import System_Types Interface.Interface.
+From CoplandSpec Require Import System_Types Interface.Interface Prov_Elab.
 From CoplandManifestTools Require Import Manifest.
-From CVM Require Import Impl St Session_Config_Compiler AM_Manager.
+From CVM Require Import Impl St Session_Config_Compiler AM_Manager Prov.
 
 (* Processes the request given by [reqstr] and returns a string (json response) value *)
 Definition handle_AM_request (conf : AM_Manager_Config) (reqstr : string) 
@@ -12,9 +12,14 @@ Definition handle_AM_request (conf : AM_Manager_Config) (reqstr : string)
   if (dec_eq action_str STR_RUN) then
     (* Run the protocol *)
     '(mkPRReq att_sess req_plc init_ev term) <- from_JSON jsreq ;;
-    let sc := session_config_compiler conf att_sess in
+    (* A caller may not retype a prov:* id (Prov.v). *)
+    _ <- check_prov_context (ats_context att_sess) ;;
+    (* The startup values digest the inputs as written; the CVM runs the elaboration. *)
+    ps <- compute_prov_static (am_manager_manifest conf) att_sess term init_ev ;;
+    let term' := prov_elab term in
+    let sc := session_config_compiler conf att_sess ps in
     let init_st := mk_st [] 0 in
-    let '(cvm_resp, _) := build_cvm init_ev term sc init_st in
+    let '(cvm_resp, _) := build_cvm init_ev term' sc init_st in
     match cvm_resp with
     | err e => err (CVM_Error_to_string e)
     | res ev => res (to_string (to_JSON (mkPRResp true ev)))

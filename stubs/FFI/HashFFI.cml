@@ -1,0 +1,54 @@
+(* deps: $FFI.FFI #FFI.hash_ffi #FFI.sha256 *)
+
+(* Hashing FFI for the CVM's provenance digests (docs/prov_design.md).
+   Every digest comes back as its 44-character base64 form, the asp-libs
+   RawEv convention. *)
+
+structure HashFFI = struct
+  exception Exception string
+
+  local
+    fun ffi_sha256_file  x y = #(sha256_file)  x y
+    fun ffi_sha256_bytes x y = #(sha256_bytes) x y
+    fun ffi_sha256_self  x y = #(sha256_self)  x y
+    fun ffi_b64_encode   x y = #(b64_encode)   x y
+
+    (* All digest FFIs answer [ Status : 1 byte ; Digest_b64 : 44 bytes ]. *)
+    fun digest_call name ffi (input : string) =
+      let val resp   = FFI.call ffi 45 (BString.fromString input)
+          val status = BString.hd resp
+      in
+        if status <> FFI.success
+        then raise (Exception (name ^ " failed with status "
+                               ^ Int.toString (Word8.toInt status)))
+        else BString.toString (BString.tl resp)
+      end
+  in
+
+    (* sha256 of the file at an absolute path. *)
+    fun c_sha256_file (path : string) =
+      digest_call ("c_sha256_file(" ^ path ^ ")") ffi_sha256_file path
+
+    (* sha256 of the bytes of a string. *)
+    fun c_sha256_bytes (s : string) =
+      digest_call "c_sha256_bytes" ffi_sha256_bytes s
+
+    (* sha256 of the running executable. *)
+    fun c_sha256_self () =
+      digest_call "c_sha256_self" ffi_sha256_self "\000\000\000\000"
+
+    (* base64 of the bytes of a string. *)
+    fun c_b64_encode (s : string) =
+      let val n      = String.size s
+          val outlen = 4 * ((n + 2) div 3)
+          val resp   = FFI.call ffi_b64_encode (1 + outlen) (BString.fromString s)
+          val status = BString.hd resp
+      in
+        if status <> FFI.success
+        then raise (Exception ("c_b64_encode failed with status "
+                               ^ Int.toString (Word8.toInt status)))
+        else BString.toString (BString.tl resp)
+      end
+
+  end
+end

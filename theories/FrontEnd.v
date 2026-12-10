@@ -124,6 +124,10 @@ Definition unwrap_opt {A B} (opt: option A) (alt : B) : Result A B :=
   | None => err alt
   end.
 
+(* Stdlib's string order is not extracted natively; JSON_Canonical sorts keys with it. *)
+Extract Inlined Constant String.leb =>
+  "(fn a => fn b => let fun go l1 l2 = case (l1, l2) of ([], _) => True | (_, []) => False | (c1 :: r1, c2 :: r2) => if Char.ord c1 < Char.ord c2 then True else if Char.ord c1 > Char.ord c2 then False else go r1 r2 in go (String.explode a) (String.explode b) end)".
+
 Local Open Scope map_scope.
 
 Definition cvm_front_end : unit := 

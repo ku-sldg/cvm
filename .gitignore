@@ -49,3 +49,6 @@ _build/
 
 *.cml
 .vscode/*
+
+# CakeML stubs are hand-written sources, not extraction output
+!stubs/**/*.cml
