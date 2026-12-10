@@ -257,7 +257,9 @@ the value is the file's sha256 and therefore its name.
 
 - The CVM gains a read-only command, `cvm --canonical <request> <manifest>`,
   printing the parsed manifest, session, term and initial evidence in the
-  canonical form the input digests are computed over.
+  canonical form the input digests are computed over, each line followed by
+  its base64 sha256 (2026-12-09): a reader that only compares slot values
+  never hashes anything itself; one that archives takes the lines.
 - The writer (the pybb installation that ran the CVM) stores those four
   files as content-addressed blobs, `~/.pybb/blobs/<sha256>.json` locally
   and `blobs/<sha256>.json` in the evidence repository once pushed, and the
@@ -344,6 +346,9 @@ built-in ids and params in `Built_In_Params.v`, the canonical printer
    branches; `cvm --canonical` with each line's sha256 matching its slot.
    `prov t -> !` over the cvm-mcp protocols moves to step 5 with the
    `term_prov` builder.
-5. Tooling and pybb: rust-am-lib, vs-copland, cvm-mcp `term_prov`, pybb
-   ledger reader and blessing with decision 5 and the four canonical input
-   blobs of section 8a.
+5. Tooling and pybb (in progress 2026-12-09): rust-am-lib `feature/prov`
+   (`Term::prov`, `prov::prov_elab`, tests); cvm-mcp `feature/prov`
+   (`term_prov`, `run_protocol(prov=)`, `scripts/prov_sweep.py`);
+   vs-copland deferred; `--canonical` prints digests; pybb per
+   `pybb/docs/ledger_plan.md` section U (ledger reader, blessing, the four
+   canonical input blobs of section 8a).
