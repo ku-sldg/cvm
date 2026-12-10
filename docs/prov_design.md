@@ -328,6 +328,16 @@ the `CertifiedRunResponse` record do not.
 - One split with one measurement per dispatched ASP: each ASP event becomes
   four events (split, measurement, the ASP, join) and its node gains a
   sibling.
+- **The goldens come from the appraiser's operator.** pybb injects each
+  `prov:*` slot's expectation into the evidence type before the appraisal
+  run; the CVM compares faithfully but cannot tell where the value came from.
+  pybb's reader-side check (`goldens_check`, 2026-12-09) compares the
+  goldens a run received, bound by its own `input:evidence` slot, with the
+  reference its record names. The structural fix, deferred: hand the
+  appraisal run the signed reference package as a second evidence input and
+  compare slot to slot inside the CVM, so the operator only picks which
+  reference and cannot alter its values.
+
 
 ## 11. Order of work
 
