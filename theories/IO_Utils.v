@@ -23,10 +23,6 @@ Definition make_JSON_Network_Request (ipport : IP_Port) (js : JSON)
 Definition fs_location_join (dir : FS_Location) (tail : FS_Location) : FS_Location :=
   dir ++ "/" ++ tail.
 
-Definition make_JSON_FS_Location_Request (dir : FS_Location) (aspid : FS_Location) (js : JSON) : Result JSON string :=
-  resstr <- make_fs_request (fs_location_join dir aspid) (to_string js) ;;
-  from_string resstr.
-
 Definition do_start_par_thread (loc:Loc) (p:Plc) (e: Evidence) (t: Term) : CVM unit :=
   start_par_subprocess loc p e t.
 Hint Unfold do_start_par_thread : cvm.

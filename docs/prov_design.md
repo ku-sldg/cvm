@@ -130,8 +130,14 @@ prov hashfile -> !            provenance of the measurement; the signature outsi
 
 Built-in ids: `prov:self`, `prov:version`, `prov:input` (args name the
 input), `prov:asp` (args name the target). All typed `EXTEND 1`,
-`EvInSig NONE`, in a built-in context fragment merged into every session; a
-session may repeat the entries verbatim and may not retype them.
+`EvInSig NONE`, in a built-in context fragment the CVM merges into every
+session at intake (`merge_prov_context`, one pass per map): the caller
+writes the context, but these entries are the CVM's. A caller's copy is
+accepted only verbatim; a different entry, or a `prov:*` id the release
+does not serve, is refused, because the `input:session` digest is over the
+session as written and a silent substitution would misdescribe the run.
+The merge is idempotent, since the merged session is what `bpar`
+subprocesses and remote places receive.
 
 ```
 stack      = prov:self -> prov:version
@@ -152,8 +158,11 @@ prov_elab (other)      = structural recursion
 
 `dispatch_id` is the id the dispatcher would resolve: the `ASPC` id, or
 `sig`, `hsh`, `enc` for `!`, `#`, `*q`. `NULL` and `APPR` dispatch nothing
-and are not measured. A `prov:*` node is never itself measured, so
-`measure` is idempotent on its own output. `right_path` gives the left
+and are not measured. A `prov:*` node is never itself measured
+(`is_prov_id`, 2026-12-10; before that a hand-written one inside a block
+was wrapped and failed at dispatch), so `measure` is idempotent on its own
+output and a client may write a `prov:*` id bare, inside or outside a
+block, to take one slot à la carte. `right_path` gives the left
 branch `mt_evt` and the right branch the evidence (decision 3).
 
 Facts to prove: `prov_elab t` contains no `prov` node; `prov_elab` is
