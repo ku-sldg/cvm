@@ -1,12 +1,6 @@
-/* CakeML FFI entry points for the CVM's provenance digests (docs/prov_design.md).
- *
- * ffisha256_file
- *   Input:  the absolute path of a file (ilen bytes, not NUL-terminated).
- *   Output: [ Status : 1 byte ; Digest : 44 bytes base64 of the sha256 ]
- *           Status 0 = success, 1 = failure (unreadable path), 2 = output
- *           buffer too small.
- *   The digest is base64 so that it lands in RawEv exactly as the asp-libs
- *   `hashfile` ASP emits it, and compares equal under goldenbytes_appr. */
+/* CakeML FFI entry points for the CVM's provenance digests.  Every call answers
+ * [ Status : 1 byte ; payload ], status 0 ok, 1 failure, 2 output buffer too
+ * small; digests are 44 bytes of base64. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -21,7 +15,6 @@
 
 #define B64_DIGEST_LEN 44
 
-/* Write status 0 and the base64 digest of `digest` into the FFI output. */
 static void emit_digest(char *a, const uint8_t digest[SHA256_DIGEST_LEN])
 {
   char b64[B64_DIGEST_LEN + 1];
@@ -50,27 +43,19 @@ void ffisha256_file(const char *in, const long ilen, char *a, const long alen)
 {
   if (a == NULL || alen < 1) return;
   if (alen < 1 + B64_DIGEST_LEN) { a[0] = 2; return; }
-  if (in == NULL || ilen <= 0 || ilen > 4096) { a[0] = 1; return; }
-  /* The path must be absolute and free of ".." segments, as for ASP execution. */
-  if (in[0] != '/') { a[0] = 1; return; }
+  if (in == NULL || ilen <= 0 || ilen > 4096 || in[0] != '/') { a[0] = 1; return; }
   char *path = (char *)malloc((size_t)ilen + 1);
   if (path == NULL) { a[0] = 1; return; }
   memcpy(path, in, (size_t)ilen);
   path[ilen] = '\0';
-  if (strstr(path, "/../") != NULL || strcmp(path + ilen - 3, "/..") == 0) { free(path); a[0] = 1; return; }
+  if (strstr(path, "..") != NULL) { free(path); a[0] = 1; return; }
   uint8_t digest[SHA256_DIGEST_LEN];
   int rc = sha256_path(path, digest);
   free(path);
   if (rc != 0) { a[0] = 1; return; }
-  char b64[B64_DIGEST_LEN + 1];
-  base64_encode(digest, SHA256_DIGEST_LEN, b64);
-  a[0] = 0;
-  memcpy(a + 1, b64, B64_DIGEST_LEN);
+  emit_digest(a, digest);
 }
 
-/* ffisha256_bytes
- *   Input:  arbitrary bytes (ilen may be 0).
- *   Output: [ Status : 1 byte ; Digest : 44 bytes base64 ]                  */
 void ffisha256_bytes(const char *in, const long ilen, char *a, const long alen)
 {
   if (a == NULL || alen < 1) return;
@@ -82,16 +67,11 @@ void ffisha256_bytes(const char *in, const long ilen, char *a, const long alen)
   emit_digest(a, digest);
 }
 
-/* ffisha256_self
- *   Input:  ignored.
- *   Output: [ Status : 1 byte ; Digest : 44 bytes base64 ] of the running
- *           executable, located through the OS and not through any path a
- *           caller supplied.                                                 */
 void ffisha256_self(const char *in, const long ilen, char *a, const long alen)
 {
   if (a == NULL || alen < 1) return;
   if (alen < 1 + B64_DIGEST_LEN) { a[0] = 2; return; }
-  char path[4096];
+  char path[4096];  /* the running executable, located through the OS, not a caller path */
 #ifdef __APPLE__
   uint32_t sz = sizeof path;
   if (_NSGetExecutablePath(path, &sz) != 0) { a[0] = 1; return; }
@@ -107,9 +87,6 @@ void ffisha256_self(const char *in, const long ilen, char *a, const long alen)
   emit_digest(a, digest);
 }
 
-/* ffib64_encode
- *   Input:  arbitrary bytes.
- *   Output: [ Status : 1 byte ; Base64 : 4*ceil(ilen/3) bytes ]              */
 void ffib64_encode(const char *in, const long ilen, char *a, const long alen)
 {
   if (a == NULL || alen < 1) return;

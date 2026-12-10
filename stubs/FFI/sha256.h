@@ -1,5 +1,4 @@
-/* Minimal SHA-256 (FIPS 180-4) for the CVM's provenance digests.
- * Self-contained; no external dependency. */
+/* Minimal SHA-256 (FIPS 180-4) for the CVM's provenance digests. */
 #ifndef CVM_SHA256_H
 #define CVM_SHA256_H
 

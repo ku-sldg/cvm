@@ -66,7 +66,7 @@ Definition resolve_asp_location (am : Manifest) (aspBin : FS_Location)
              end in
   fs_location_join aspBin rel.
 
-(* The target must be in the manifest, exactly as its own dispatch requires (decision 8). *)
+(* The target must be in the manifest, exactly as its own dispatch requires. *)
 Definition prov_asp_digest (am : Manifest) (aspBin : FS_Location) (args : ASP_ARGS)
     : Result BS DispatcherErrors :=
   target <- prov_runtime (JSON_get_string prov_asp_key args) ;;
