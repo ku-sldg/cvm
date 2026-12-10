@@ -137,7 +137,11 @@ accepted only verbatim; a different entry, or a `prov:*` id the release
 does not serve, is refused, because the `input:session` digest is over the
 session as written and a silent substitution would misdescribe the run.
 The merge is idempotent, since the merged session is what `bpar`
-subprocesses and remote places receive.
+subprocesses and remote places receive. Proved in `Prov.v`
+(2026-12-10): `merge_prov_map_spec` characterises success (the result is
+the caller's non-prov entries in order, and every prov entry it wrote
+matched the built-in); `merge_prov_context_keeps_types`/`_comps` give no
+silent substitution; `merge_prov_context_idem` gives idempotence.
 
 ```
 stack      = prov:self -> prov:version
