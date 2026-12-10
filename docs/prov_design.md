@@ -94,6 +94,21 @@ prov hashfile -> !            provenance of the measurement; the signature outsi
    the attester supports provenance. No filtering.
 10. **Glyph for `prov`: open.** `prov t` is the working form.
 
+11. **Canonical input digests stay** (2026-12-09, reviewed and kept).
+   The `prov:input` slots are digests of the CVM's key-sorted printing of
+   each parsed input, not of the bytes received or of the plain printer's
+   output. Reviewed for removal since pybb, the only sender today, archives
+   exactly what it sends and would be served by any deterministic printer.
+   Kept because the sorted form (a) makes "same configuration" independent
+   of which tool wrote the bytes, so a second producer (manifest-tools, a
+   hand edit, `jq`) cannot raise a false provenance failure, (b) pins the
+   digest to the value rather than to the JSON library's internal map
+   order, so a dependency change cannot silently redefine stored digests,
+   and (c) is the order half of a reproducible printing for verifiers with
+   another implementation (the spacing half is RocqJSON's printer, not
+   specified). Cost: `JSON_Canonical.v`, 139 lines, nearly half of the spec
+   PR. The sender-sorts-keys convention was the considered alternative.
+
 ### 2.2 Alternatives considered and rejected
 
 - A `PROV` `ASP` primitive with eight slots, the eighth a dispatch log of
@@ -162,9 +177,9 @@ typed by `tc_extend_in_none` with the fragment's entry, appraised by
 Abstract functions realised by the CVM, all `Admitted` like
 `make_fs_request`: `digest_string`, `digest_self`, `digest_fs_location`.
 The canonical printer is defined, not axiomatised: copland-spec
-`JSON_Canonical.v`, `JSON_canonicalize` and `JSON_canonical_string`, with
-permutation, sortedness and idempotence lemmas, and an example that a
-canonical term decodes back.
+`JSON_Canonical.v`, `JSON_canonicalize` with permutation, sortedness and
+idempotence lemmas. The spec carries no examples; the concrete checks are
+`test/prov_term.py` here, against the binary.
 
 ## 5. The CVM
 
