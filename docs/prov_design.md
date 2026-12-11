@@ -308,6 +308,100 @@ possible by archiving the four inputs and re-running them.
   duplicates bytes the input bundle already archived in pybb's gzip form;
   accepted for now.
 
+## 8b. Deferred: the reference as evidence, appraised differentially (explored 2026-12-10)
+
+Today the appraiser's operator (pybb) supplies both the **values** a
+`prov:*` slot is judged against and the **coverage**, which slots are
+judged, by writing `golden_b64` into the measured package's unsigned type.
+`goldens_check` audits both after the fact. This section records the design
+that removes pybb from both, and why it takes the shape it does. Not
+implemented; the ordering and the open question are at the end.
+
+**Facts about the CVM that constrain any design** (`invoke_APPR'`):
+
+- A dual sees the raw evidence of its own subtree only. At a `split_evt`
+  the raw list is peeled into the two halves before recursing, so a dual in
+  one branch never receives bytes from a sibling. A reference placed beside
+  the measurement is therefore invisible to the measurement's duals.
+- A dual's args are the measured event's args (`asp_paramsC appr_id args`).
+  That is the only reason goldens ride in the type.
+- An ASP receives `ASP_ID`, `ASP_ARGS`, `RAWEV` and nothing else: no
+  evidence type, no session. An ASP cannot lay evidence out by itself.
+
+**Rejected on the way.** (1) A whole-evidence appraiser ASP receiving the
+reference and the measurement in one raw list, with a per-slot label list
+(`asp_id`, args, place, path) added to `ASPRunRequest` so it could find the
+`prov:*` slots by name. Works, and the trust argument holds (values must be
+members of the signed reference; coverage from the CVM's labels; a block
+must be complete), but it flattens the tree into positions and makes an ASP
+reconstruct what the CVM already knew. Judged less principled than
+appraising on the evidence structure. (2) Positional comparison against a
+reference of the same term: a needless restriction; comparison is by slot
+name, so the reference may be any `prov` run that ran the measured ASPs.
+
+**The structural design.** The comparison lives in the appraisal walk,
+which already is a structural recursion over the evidence type.
+
+- The reference `R`, a signed `prov` package of the same stack, is placed
+  above the measured package `P` as an extension: evidence type
+  `asp_evt q (prov:ref, args) type_P`, raw `RawEv_R ++ RawEv_P`. `prov:ref`
+  is a reserved id like the other `prov:*` ids; an appraiser-side ASP that
+  reads `R` from its args and emits its slots produces it honestly, so the
+  CVM builds the type itself.
+- `appr_procedure'` gains one case. At `asp_evt _ (prov:ref, _) e'` it checks
+  `R`'s type against `e'` with `equiv_EvidenceT`, then appraises `e'`
+  **differentially**: the walk carries `R`'s raw slots beside `P`'s, peeled
+  in lockstep (the types agree), and at every `prov:*` event the dual
+  receives the pair, reference slot and measured slot, as its evidence. Every
+  other event is appraised as today, so `sig_appr` verifies `R`'s own
+  signature when the walk reaches it. `invoke_APPR'` mirrors the case with
+  one extra `RawEv` threaded through the recursion.
+- The dual for `prov:*` events compares two slots and takes no golden.
+  `golden_b64` disappears from the evidence type, and with it
+  `inject_prov_goldens` and the reader-side `goldens_check`.
+- Provable in the spec: every `prov:*` event of `P` is judged against the
+  same-positioned slot of `R`; the result type is still `eval` of the term.
+
+**What the appraiser then supplies, and what remains trusted.** pybb hands
+over `R`'s bytes, chosen by the blessing, and nothing about values or
+coverage. The evidence type of `P` is still an unsigned claim, as everywhere
+in Copland; readers recompute it as `eval` of the archived term. The
+remaining operator choice, *which* signed `R`, is closed by a later step:
+an operator-signed blessing verified inside the run.
+
+**Scope of comparison by slot class** (section 10): `self`, `version`,
+`asp:<id>` compare across installations with the same release and builds;
+`input:manifest`, `input:session`, `input:term` within one installation;
+`input:evidence` only for protocols that start from empty evidence. For a
+multi-place `M` the names should carry the place (`asp:<id>@<plc>`), since
+`@q[prov t]` measures `q`'s binaries. `R` must have run every ASP id `M`
+runs; a name `R` lacks fails closed. A block under a `WRAP` cannot be
+appraised this way until unwrapped; the duals `APPR` dispatches remain
+unmeasured (section 6).
+
+**Open question: how `prov:ref` is typed.** The `prov:*` typings are fixed
+by the release (`EXTEND 1`, section 3), but `prov:ref` extends by the size
+of `R`, which depends on the protocol. Three options, in order of change:
+
+1. A reserved id whose `EXTEND n` the caller writes into the session, the one
+   exception to the merge rule, with `n` checked against `et_size` of `R`'s
+   type at appraisal. Preferred: `prov:ref` stays an ordinary `EXTEND` event
+   whose only special property is how the walk treats what lies beneath it.
+2. A new `EvidenceT` constructor `ref_evt e_R e_P` with its own `et_size` and
+   appraisal case. Clean, but touches every function over `EvidenceT`.
+3. A new `ASP` constructor `APPR_REF` over `split_evt R P`. Explicit in the
+   term, but a new core construct.
+
+**Order of work when taken up.** copland-spec: the `prov:ref` id, the
+`appr_procedure'` case and its lemma; CVM: the `invoke_APPR'` case and the
+typing check; asp-libs: `ref_pkg` (emit the reference from args) and a
+two-slot `prov` dual, replacing `goldenbytes_appr` for `prov:*` in
+`Built_In_Params`; pybb: pass `R` in the appraisal term, delete the golden
+injection and `goldens_check`, re-record fixtures. Fallback without any CVM
+change: the rejected whole-evidence ASP with positional comparison against a
+reference of the same term, which still moves the values onto a signed
+package.
+
 ## 9. What carries over from the side-car branch
 
 The vendored SHA-256 and its FFI, the dispatcher's path resolution shared
@@ -342,10 +436,7 @@ the `CertifiedRunResponse` record do not.
   run; the CVM compares faithfully but cannot tell where the value came from.
   pybb's reader-side check (`goldens_check`, 2026-12-09) compares the
   goldens a run received, bound by its own `input:evidence` slot, with the
-  reference its record names. The structural fix, deferred: hand the
-  appraisal run the signed reference package as a second evidence input and
-  compare slot to slot inside the CVM, so the operator only picks which
-  reference and cannot alter its values.
+  reference its record names. The structural fix is section 8b, deferred.
 
 
 ## 11. Order of work
