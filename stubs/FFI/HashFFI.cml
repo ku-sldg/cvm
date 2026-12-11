@@ -1,0 +1,36 @@
+(* deps: $FFI.FFI #FFI.hash_ffi #FFI.sha256 *)
+
+(* sha256 and base64 FFIs; digests are 44-char base64. *)
+
+structure HashFFI = struct
+  exception Exception string
+
+  local
+    fun ffi_sha256_file  x y = #(sha256_file)  x y
+    fun ffi_sha256_bytes x y = #(sha256_bytes) x y
+    fun ffi_sha256_self  x y = #(sha256_self)  x y
+    fun ffi_b64_encode   x y = #(b64_encode)   x y
+
+    fun call name ffi outlen (input : string) =
+      let val resp   = FFI.call ffi (1 + outlen) (BString.fromString input)
+          val status = BString.hd resp
+      in
+        if status <> FFI.success
+        then raise (Exception (name ^ " failed with status "
+                               ^ Int.toString (Word8.toInt status)))
+        else BString.toString (BString.tl resp)
+      end
+  in
+
+    fun c_sha256_file (path : string) =
+      call ("c_sha256_file(" ^ path ^ ")") ffi_sha256_file 44 path
+
+    fun c_sha256_bytes (s : string) = call "c_sha256_bytes" ffi_sha256_bytes 44 s
+
+    fun c_sha256_self () = call "c_sha256_self" ffi_sha256_self 44 "\000\000\000\000"
+
+    fun c_b64_encode (s : string) =
+      call "c_b64_encode" ffi_b64_encode (4 * ((String.size s + 2) div 3)) s
+
+  end
+end

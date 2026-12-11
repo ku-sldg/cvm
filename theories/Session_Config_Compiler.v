@@ -1,25 +1,23 @@
 From RocqCandy Require Import All.
 From CoplandSpec Require Import Term_Defs Attestation_Session Interface.Interface.
 From CoplandManifestTools Require Import Manifest.
-From CVM Require Import IO_Utils AM_Manager.
+From CVM Require Import IO_Utils AM_Manager Prov.
 
-Definition generate_ASP_dispatcher' (am : Manifest) (ats : Attestation_Session) (aspBin : FS_Location) (par : ASP_PARAMS) (rawEv : RawEv) : Result RawEv DispatcherErrors :=
+Definition generate_ASP_dispatcher' (am : Manifest) (ats : Attestation_Session) (aspBin : FS_Location) (ps : Prov_Static) (par : ASP_PARAMS) (rawEv : RawEv) : Result RawEv DispatcherErrors :=
   let (aspid, args) := par in
+  (* prov:* ids are served by the CVM itself, before the manifest is consulted (Prov.v). *)
+  if is_prov_asp aspid then prov_dispatch am aspBin ps par else
   let asps := am.(asps) in
-  let asp_map := am.(ASP_Mapping) in
     (* check is the ASPID is available *) 
     if (in_dec_set aspid asps)
     then 
-      let conc_asp_loc := 
-        match asp_map ![ aspid ] with
-        | Some conc_asp_loc => conc_asp_loc
-        (* If we dont find a translation, assume its the same name*)
-        | None => (aspid_to_fs_location aspid)
-        end 
-      in
+      (* The same resolution prov:asp measures with. *)
+      let asp_path := resolve_asp_location am aspBin aspid in
         let asp_req := (mkASPRReq aspid args rawEv) in
         let js_req := to_JSON asp_req in
-        let resp_res := make_JSON_FS_Location_Request aspBin conc_asp_loc js_req in
+        let resp_res :=
+          (resstr <- make_fs_request asp_path (to_string js_req) ;;
+           from_string resstr) in
         match resp_res with
         | res js_resp =>
             match from_JSON js_resp with
@@ -33,16 +31,17 @@ Definition generate_ASP_dispatcher' (am : Manifest) (ats : Attestation_Session) 
     else err Unavailable.
 
 (* This function will be a dispatcher for either local ASPS to CakeMLCallback, or pass them off to the ASP_Server *)
-Definition generate_ASP_dispatcher `{HID : DecEq ID_Type} (am : Manifest) (al : Attestation_Session) (aspBin : FS_Location) 
+Definition generate_ASP_dispatcher `{HID : DecEq ID_Type} (am : Manifest) (al : Attestation_Session) (aspBin : FS_Location) (ps : Prov_Static)
     : (ASPCallback DispatcherErrors) :=
-  (generate_ASP_dispatcher' am al aspBin). 
+  (generate_ASP_dispatcher' am al aspBin ps). 
 
-Definition session_config_compiler (conf : AM_Manager_Config) (ats : Attestation_Session) : Session_Config :=
+(* [ps]: the startup values the prov:* ids answer with. *)
+Definition session_config_compiler (conf : AM_Manager_Config) (ats : Attestation_Session) (ps : Prov_Static) : Session_Config :=
 let '(mkAM_Man_Conf man aspBin) := conf in
 {|
   session_plc := (Session_Plc ats) ;
   session_context := (ats_context ats) ;
-  asp_cb     := (generate_ASP_dispatcher man ats aspBin) ;
+  asp_cb     := (generate_ASP_dispatcher man ats aspBin ps) ;
   plc_map     := (Plc_Mapping ats);
   pubkey_map  := (PubKey_Mapping ats);
   policy   := (man_policy man);
