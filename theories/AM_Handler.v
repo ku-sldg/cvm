@@ -1,6 +1,6 @@
 From RocqCandy Require Import All.
 From RocqJSON Require Import JSON.
-From CoplandSpec Require Import System_Types Interface.Interface Prov_Elab.
+From CoplandSpec Require Import System_Types Interface.Interface Prov_Elab Prov_Context.
 From CoplandManifestTools Require Import Manifest.
 From CVM Require Import Impl St Session_Config_Compiler AM_Manager Prov.
 

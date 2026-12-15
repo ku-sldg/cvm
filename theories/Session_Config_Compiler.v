@@ -1,5 +1,5 @@
 From RocqCandy Require Import All.
-From CoplandSpec Require Import Term_Defs Attestation_Session Interface.Interface.
+From CoplandSpec Require Import Term_Defs Attestation_Session Interface.Interface Prov_Context.
 From CoplandManifestTools Require Import Manifest.
 From CVM Require Import IO_Utils AM_Manager Prov.
 
