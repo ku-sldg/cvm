@@ -311,6 +311,7 @@ Hint Unfold clearEv : cvm.
 Definition do_prim (e : Evidence) (a: ASP) : CVM Evidence :=
   match a with
   | NULL => nullEv
+  | CPY => CVM_ret e
   | ASPC params => invoke_ASP e params
   | SIG => invoke_ASP e sig_params
   | HSH => invoke_ASP e hsh_params
