@@ -7,6 +7,10 @@
 #include <errno.h>
 #include <unistd.h>
 #include <sys/wait.h>
+#include <fcntl.h>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
 #include "shared_ffi_fns.h"
 #include "buffer_manager.h"
 
@@ -17,6 +21,7 @@
 #define PIPE_ERROR 0xe3
 
 #define STDIN_WRITE_ERROR 0xe5
+#define PAR_TABLE_ERROR 0xe6
 #define FAILED_TO_READ_FILE 0xed
 #define FAILED_TO_REALLOC_BUFFER 0xee
 #define FAILED_TO_ALLOCATE_BUFFER 0xef
@@ -460,207 +465,166 @@ void ffiexec_process_io(const char *commandIn, const long clen, char *a, const l
   DEBUG_PRINTF("ffiexec_process_io: Function completed successfully\n");
 }
 
-/* ──────────────────────────────────────────────────────────────────────────
- * ffispawn_par_process
- *
- * Non-blocking variant of ffiexec_process_io.  Forks the child, writes
- * arg_str to its stdin (closing the write end so the child sees EOF), but
- * does NOT call waitpid.  Returns the child's stdout read-fd and PID so the
- * caller can retrieve the output later via fficollect_par_process.
- *
- * Input encoding  (same as ffiexec_process_io):
- *   [ ProcessPathLength : 4 bytes (big-endian) ;
- *     ProcessPath       : ProcessPathLength bytes ;
- *     ArgString         : remaining bytes ]
- *
- * Output format (fixed 9 bytes):
- *   [ SuccessCode   : 1 byte  ;
- *     StdoutReadFd  : 4 bytes (big-endian) ;
- *     ChildPid      : 4 bytes (big-endian) ]
- *
- * Return codes:  same as ffiexec_process_io
+/* ── Parallel branches ─────────────────────────────────────────────────────
+ * A bpar branch runs in a child CVM: this same executable, started with
+ * --stdin and fed its request on that pipe. The child's stdout pipe and pid
+ * wait here, keyed by the branch's Copland location, until the parent
+ * collects the branch. The table belongs to one process, so a child's own
+ * branches never meet its parent's.
  * ────────────────────────────────────────────────────────────────────────── */
+#define PAR_MAX 64
+
+struct par_handle { int in_use; int loc; int fd; pid_t pid; };
+static struct par_handle par_handles[PAR_MAX];
+
+static int par_put(int loc, int fd, pid_t pid)
+{
+  int slot = -1;
+  for (int i = 0; i < PAR_MAX; i++)
+  {
+    if (par_handles[i].in_use && par_handles[i].loc == loc) return -1;
+    if (!par_handles[i].in_use && slot < 0) slot = i;
+  }
+  if (slot < 0) return -1;
+  par_handles[slot] = (struct par_handle){ 1, loc, fd, pid };
+  return 0;
+}
+
+static int par_take(int loc, int *fd, pid_t *pid)
+{
+  for (int i = 0; i < PAR_MAX; i++)
+    if (par_handles[i].in_use && par_handles[i].loc == loc)
+    {
+      *fd = par_handles[i].fd;
+      *pid = par_handles[i].pid;
+      par_handles[i].in_use = 0;
+      return 0;
+    }
+  return -1;
+}
+
+/* The running executable's path, so a child is always this same CVM. */
+static int self_exe_path(char *buf, size_t len)
+{
+#ifdef __APPLE__
+  uint32_t size = (uint32_t)len;
+  if (_NSGetExecutablePath(buf, &size) != 0) return -1;
+  char *real = realpath(buf, NULL);
+  if (real == NULL) return -1;
+  if (strlen(real) >= len) { free(real); return -1; }
+  strcpy(buf, real);
+  free(real);
+  return 0;
+#else
+  ssize_t n = readlink("/proc/self/exe", buf, len - 1);
+  if (n < 0) return -1;
+  buf[n] = '\0';
+  return 0;
+#endif
+}
+
+/* ffispawn_par_process
+ * Input:  [ Loc : 4 bytes (big-endian) ; Bundle : remaining bytes ]
+ * Output: [ SuccessCode : 1 byte ]
+ * Forks a child CVM (--stdin), writes Bundle to its stdin and records its
+ * stdout pipe and pid under Loc. Does not wait. */
 void ffispawn_par_process(const char *commandIn, const long clen, char *a, const long alen)
 {
-  /* Output is a fixed 9-byte header — no buffer manager needed. */
-  const int OUT_TOTAL  = 9;
-  const int FD_OFFSET  = 1;
-  const int PID_OFFSET = 5;
+  if (a == NULL || alen < 1) return;
+  if (commandIn == NULL || clen < 4) { a[0] = INPUT_DECODE_ERROR; return; }
 
-  if (commandIn == NULL || a == NULL || alen < OUT_TOTAL || clen <= 0)
-  {
-    if (a != NULL && alen >= 1) a[0] = FILE_READ_ERROR;
-    return;
-  }
-  memset(a, 0, (size_t)alen);
+  int         loc        = qword_to_int((unsigned char *)commandIn);
+  const char *bundle     = commandIn + 4;
+  size_t      bundle_len = (size_t)clen - 4;
 
-  /* ── Decode input ── */
-  if ((size_t)clen < 4)
-  {
-    a[0] = INPUT_DECODE_ERROR;
-    return;
-  }
-  int process_path_len = qword_to_int((unsigned char *)commandIn);
-  if (process_path_len <= 0)
-  {
-    a[0] = INPUT_DECODE_ERROR;
-    return;
-  }
-  size_t path_end = 4 + (size_t)process_path_len;
-  if (path_end > (size_t)clen)
-  {
-    a[0] = INPUT_DECODE_ERROR;
-    return;
-  }
-  char *process_path = malloc((size_t)process_path_len + 1);
-  if (!process_path) { a[0] = FAILED_TO_ALLOCATE_BUFFER; return; }
-  memcpy(process_path, commandIn + 4, (size_t)process_path_len);
-  process_path[process_path_len] = '\0';
+  char self_path[PATH_MAX];
+  if (self_exe_path(self_path, sizeof self_path) != 0) { a[0] = PATH_ERROR; return; }
 
-  const char *arg_str     = commandIn + path_end;
-  size_t      arg_str_len = (size_t)clen - path_end;
-
-  if (process_path[0] != '/' || strstr(process_path, "..") != NULL)
-  {
-    free(process_path);
-    a[0] = PATH_ERROR;
-    return;
-  }
-
-  /* ── Create pipes ── */
   int stdin_pipe[2], stdout_pipe[2];
-  if (pipe(stdin_pipe) != 0)
-  {
-    free(process_path);
-    a[0] = PIPE_ERROR;
-    return;
-  }
+  if (pipe(stdin_pipe) != 0) { a[0] = PIPE_ERROR; return; }
   if (pipe(stdout_pipe) != 0)
   {
     safe_close(stdin_pipe[0]); safe_close(stdin_pipe[1]);
-    free(process_path);
     a[0] = PIPE_ERROR;
     return;
   }
 
-  /* ── Fork ── */
   pid_t pid = fork();
   if (pid < 0)
   {
     safe_close(stdin_pipe[0]); safe_close(stdin_pipe[1]);
     safe_close(stdout_pipe[0]); safe_close(stdout_pipe[1]);
-    free(process_path);
     a[0] = FORK_ERROR;
     return;
   }
 
   if (pid == 0)
   {
-    /* ── Child ── */
     close(stdin_pipe[1]);
     if (dup2(stdin_pipe[0], STDIN_FILENO) < 0) _exit(127);
     close(stdin_pipe[0]);
-
     close(stdout_pipe[0]);
     if (dup2(stdout_pipe[1], STDOUT_FILENO) < 0) _exit(127);
     close(stdout_pipe[1]);
-
-    execl(process_path, process_path, "--stdin", (char *)NULL);
+    execl(self_path, self_path, "--stdin", (char *)NULL);
     fprintf(stderr, "ffispawn_par_process: execl failed for '%s': %s\n",
-            process_path, strerror(errno));
+            self_path, strerror(errno));
     _exit(127);
   }
 
-  /* ── Parent ── */
   safe_close(stdin_pipe[0]);
   safe_close(stdout_pipe[1]);
-  free(process_path);
+  fcntl(stdout_pipe[0], F_SETFD, FD_CLOEXEC); /* later children must not inherit it */
 
-  /* Write arg_str to child's stdin and close (sends EOF). */
-  if (arg_str_len > 0)
+  if (bundle_len > 0 && write_all(stdin_pipe[1], bundle, bundle_len) != 0)
   {
-    if (write_all(stdin_pipe[1], arg_str, arg_str_len) != 0)
-    {
-      safe_close(stdin_pipe[1]);
-      safe_close(stdout_pipe[0]);
-      waitpid(pid, NULL, 0);
-      a[0] = STDIN_WRITE_ERROR;
-      return;
-    }
+    safe_close(stdin_pipe[1]); safe_close(stdout_pipe[0]);
+    waitpid(pid, NULL, 0);
+    a[0] = STDIN_WRITE_ERROR;
+    return;
   }
-  safe_close(stdin_pipe[1]); /* EOF → child can finish reading stdin */
+  safe_close(stdin_pipe[1]); /* EOF: the child can finish reading stdin */
 
-  /* Return the stdout read-fd and PID — do NOT waitpid here. */
+  if (par_put(loc, stdout_pipe[0], pid) != 0)
+  {
+    safe_close(stdout_pipe[0]);
+    waitpid(pid, NULL, 0);
+    a[0] = PAR_TABLE_ERROR;
+    return;
+  }
   a[0] = SUCCESS;
-  int_to_qword((int)stdout_pipe[0], (unsigned char *)&a[FD_OFFSET]);
-  int_to_qword((int)pid,            (unsigned char *)&a[PID_OFFSET]);
-  DEBUG_PRINTF("ffispawn_par_process: spawned pid=%d stdout_fd=%d\n", pid, stdout_pipe[0]);
+  DEBUG_PRINTF("ffispawn_par_process: loc=%d pid=%d\n", loc, pid);
 }
 
-/* ──────────────────────────────────────────────────────────────────────────
- * fficollect_par_process
- *
- * Blocks until the child whose stdout read-fd and PID were returned by
- * ffispawn_par_process has exited, reads its stdout, and returns the output
- * via the buffer-manager protocol (identical to ffiexec_process_io output).
- *
- * Input  (8 bytes):
- *   [ StdoutReadFd : 4 bytes (big-endian) ;
- *     ChildPid     : 4 bytes (big-endian) ]
- *
- * Output: same buffer-manager header as ffiexec_process_io.
- * ────────────────────────────────────────────────────────────────────────── */
-/* ──────────────────────────────────────────────────────────────────────────
- * ffic_getpid
- *
- * Returns the calling process's PID as a 4-byte big-endian integer.
- * Used to namespace par-handle temp files so subprocess CVMs don't
- * collide with the parent's handle files when both use loc=0,1,…
- *
- * Input:  ignored (pass 4 zero bytes)
- * Output: [ PID : 4 bytes (big-endian) ]
- * ────────────────────────────────────────────────────────────────────────── */
-void ffic_getpid(const char *in, const long ilen, char *a, const long alen)
-{
-  if (a == NULL || alen < 4) return;
-  int_to_qword((int)getpid(), (unsigned char *)a);
-}
-
-/* ──────────────────────────────────────────────────────────────────────────
- * ffic_getppid
- *
- * Returns the calling process's PARENT PID as a 4-byte big-endian integer.
- * Used to namespace startup files: each subprocess CVM reads
- * /tmp/cvm_startup_<ppid>.json to get its parent's configuration.
- *
- * Input:  ignored (pass 4 zero bytes)
- * Output: [ PPID : 4 bytes (big-endian) ]
- * ────────────────────────────────────────────────────────────────────────── */
-void ffic_getppid(const char *in, const long ilen, char *a, const long alen)
-{
-  if (a == NULL || alen < 4) return;
-  int_to_qword((int)getppid(), (unsigned char *)a);
-}
-
+/* fficollect_par_process
+ * Input:  [ Loc : 4 bytes (big-endian) ]
+ * Output: buffer-manager header, as ffiexec_process_io.
+ * Waits for the child recorded under Loc and returns its stdout. */
 void fficollect_par_process(const char *commandIn, const long clen, char *a, const long alen)
 {
-  const uint8_t RESPONSE_CODE_START   = 0;
-  const uint8_t OUTPUT_LENGTH_START   = 1;
+  const uint8_t RESPONSE_CODE_START    = 0;
+  const uint8_t OUTPUT_LENGTH_START    = 1;
   const uint8_t OUTPUT_BUFFER_ID_START = 5;
-  const uint8_t HEADER_LENGTH         = 9;
+  const uint8_t HEADER_LENGTH          = 9;
 
-  if (commandIn == NULL || a == NULL || alen < HEADER_LENGTH || clen < 8)
+  if (commandIn == NULL || a == NULL || alen < HEADER_LENGTH || clen < 4)
   {
     if (a != NULL && alen >= 1) a[0] = INPUT_DECODE_ERROR;
     return;
   }
   memset(a, 0, (size_t)alen);
 
-  int pipe_read_fd = qword_to_int((unsigned char *)commandIn);
-  int pid          = qword_to_int((unsigned char *)(commandIn + 4));
-  DEBUG_PRINTF("fficollect_par_process: collecting from fd=%d pid=%d\n", pipe_read_fd, pid);
+  int   loc = qword_to_int((unsigned char *)commandIn);
+  int   pipe_read_fd;
+  pid_t pid;
+  if (par_take(loc, &pipe_read_fd, &pid) != 0)
+  {
+    DEBUG_PRINTF("fficollect_par_process: no branch at loc=%d\n", loc);
+    a[RESPONSE_CODE_START] = PAR_TABLE_ERROR;
+    return;
+  }
+  DEBUG_PRINTF("fficollect_par_process: loc=%d fd=%d pid=%d\n", loc, pipe_read_fd, pid);
 
-  /* ── Read child stdout ── */
   FILE *child_stdout = fdopen(pipe_read_fd, "r");
   if (child_stdout == NULL)
   {
@@ -674,7 +638,6 @@ void fficollect_par_process(const char *commandIn, const long clen, char *a, con
   uint8_t out_code = read_until_eof(child_stdout, 4096, &buffer, &output_length);
   fclose(child_stdout); /* also closes pipe_read_fd */
 
-  /* ── Wait for child ── */
   int status = 0;
   pid_t wp;
   do { wp = waitpid(pid, &status, 0); } while (wp < 0 && errno == EINTR);

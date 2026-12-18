@@ -8,6 +8,7 @@ Author:  Adam Petz, ampetz@ku.edu
 From RocqCandy Require Import All.
 From CoplandSpec Require Export Term_Defs Attestation_Session.
 From CoplandManifestTools Require Import Manifest.
+From CVM Require Import AM_Manager.
 
 (** CVM monad state structure.
 
@@ -46,14 +47,11 @@ Definition CVM_Error_to_string (e : CVM_Error) : string :=
   end.
 Opaque CVM_Error_to_string.
 
-(** Runtime configuration threaded read-only through the CVM monad.
-    Extends Session_Config with the paths/data needed to spawn subprocess
-    CVM instances for bpar terms, eliminating the shared startup file. *)
+(* Read-only configuration of a CVM run: the session, and what a parent hands
+   a child it spawns for a bpar branch. *)
 Record CVM_Config : Type := mk_cvm_cfg {
-  cc_session  : Session_Config ;
-  cc_asp_bin  : string ;
-  cc_cvm_bin  : string ;
-  cc_manifest : Manifest ;
+  cc_session : Session_Config ;
+  cc_am_conf : AM_Manager_Config ;
 }.
 
 Definition CVM A : Type :=

@@ -21,23 +21,10 @@ Definition make_fs_request (path : FS_Location) (str : string) : Result string s
 
 Definition aspid_to_fs_location (aspid : ASP_ID) : FS_Location. Admitted.
 
-(** * Stub to simulate EvidenceT collected by a parallel CVM instance.
-    Used by Phase 1 (sequential subprocess).  Superseded by the split
-    start/collect pair below for Phase 2 (true parallel). *)
-Definition parallel_vm_thread (l:Loc) (p:Plc) (e:Evidence) (t: Term) : Result Evidence CVM_Error.  Admitted.
+(* The two halves of a bpar branch at [loc]. The parent spawns a child CVM
+   and hands it [bundle], a serialised CVM_Subprocess_Request, on stdin;
+   collect waits for that child and returns its stdout, a serialised
+   ProtocolRunResponse. *)
+Definition spawn_cvm_process (loc : Loc) (bundle : string) : Result unit string. Admitted.
 
-(** * Phase 2 split-subprocess primitives.
-
-    [start_par_subprocess] forks a subprocess CVM for term [t] (with evidence
-    [e] at place [p]), writes the serialised ProtocolRunRequest to its stdin,
-    and returns immediately.  The OS-level pipe fd and PID are stored in a
-    CML-side global table indexed by [loc] so that [collect_par_subprocess]
-    can retrieve them.
-
-    [collect_par_subprocess] blocks until the subprocess launched at [loc]
-    exits, reads its stdout, and deserialises the returned Evidence. *)
-Definition start_par_subprocess (loc:Loc) (p:Plc) (e:Evidence) (t:Term)
-    : CVM unit. Admitted.
-
-Definition collect_par_subprocess (loc:Loc) (p:Plc) (e:Evidence) (t:Term)
-    : Result Evidence CVM_Error. Admitted.
+Definition collect_cvm_process (loc : Loc) : Result string string. Admitted.

@@ -206,8 +206,7 @@ Proof.
   try (  solve [ eapply invoke_APPR_deterministic; ff ]);
 
   try (unfold do_start_par_thread in *);
-  try (unfold start_par_subprocess in *);
-  repeat ((rewrite start_par_subprocess_axiom in *); ff; cvm_monad_unfold; ff).
+  repeat ((rewrite start_par_subprocess_ret in *); ff; cvm_monad_unfold; ff).
 Qed.
 
 Lemma appr_events'_errs_deterministic : forall G p e e' i1 e1,
@@ -305,8 +304,7 @@ Proof.
     repeat (match! goal with
     | [ h : collect_par_subprocess _ _ _ _ = ?_res |- _ ] =>
       try (unfold do_start_par_thread in *);
-      try (unfold start_par_subprocess in *);
-      eapply parallel_vm_thread_axiom in $h; ff
+      eapply collect_par_subprocess_axiom in $h; ff
     | [ h1 : build_cvm _ ?_t _ _ = _,
         h2 : build_cvm _ ?_t _ _ = _,
         ih : context[build_cvm _ ?_t _ _ = _ -> _] |- _ ] =>
@@ -323,8 +321,7 @@ Proof.
       try (eapply events_fix_errs_deterministic in $h1; try (eapply $h2); ff; try eauto; fail)
     end); fail);
       try (unfold do_start_par_thread in *);
-  try (unfold start_par_subprocess in *);
-  repeat ((rewrite start_par_subprocess_axiom in *); ff; cvm_monad_unfold; ff).
+  repeat ((rewrite start_par_subprocess_ret in *); ff; cvm_monad_unfold; ff).
 Qed.
 
 Lemma invoke_APPR'_spans : forall G' et r e' sc c i st eo,
@@ -754,7 +751,7 @@ Proof.
     find_eapply_lem_hyp IHt1; ff;
     find_eapply_lem_hyp IHt2; ff.
   - ff with u, a; cvm_monad_unfold; ff;
-    find_eapply_lem_hyp parallel_vm_thread_axiom; eauto; ff with u, a;
+    find_eapply_lem_hyp collect_par_subprocess_axiom; eauto; ff with u, a;
     try (unfold mt_evc in *; ff);
     destruct e;
     find_eapply_lem_hyp IHt1; ff;
@@ -796,8 +793,7 @@ Proof.
     destruct e;
     find_eapply_lem_hyp IHt1; ff with l;
       try (unfold do_start_par_thread in *);
-  try (unfold start_par_subprocess in *);
-  repeat ((rewrite start_par_subprocess_axiom in *); ff; cvm_monad_unfold; ff); lia.
+  repeat ((rewrite start_par_subprocess_ret in *); ff; cvm_monad_unfold; ff); lia.
 Qed.
 
 Lemma wf_Evidence_split : forall G r1 r2 et1 et2,
@@ -1012,9 +1008,8 @@ Proof.
     ff; eauto with wf_Evidence.
   - ff; simpl in *;
     try (unfold do_start_par_thread in *);
-  try (unfold start_par_subprocess in *);
-  repeat ((rewrite start_par_subprocess_axiom in *); ff; cvm_monad_unfold; ff).
-    find_eapply_lem_hyp parallel_vm_thread_axiom; ff.
+  repeat ((rewrite start_par_subprocess_ret in *); ff; cvm_monad_unfold; ff).
+    find_eapply_lem_hyp collect_par_subprocess_axiom; ff.
     eapply IHt1 in Heq1 > [ | eapply wf_Evidence_proc_left; ff ].
     destruct e;
     ff; eauto with wf_Evidence.
@@ -1204,16 +1199,16 @@ Proof.
     eapply events_range; eauto; ff with a).
   - destruct e; Control.enter (fun () =>
     ff with a; invc H0; ff with a;
-    (* Phase 2: normalize start_par_subprocess → res tt before ff sees it,
-       keeping parallel_vm_thread_axiom (for collect_par_subprocess / t2)
+    (* Normalize start_par_subprocess → res tt before ff sees it,
+       keeping collect_par_subprocess_axiom (for collect_par_subprocess / t2)
        out of the loop so only one build_cvm hypothesis exists when we
        apply IHt1.  We then find that hypothesis dynamically via match!. *)
     cvm_monad_unfold;
     repeat (
-      try (rewrite start_par_subprocess_axiom in *);
+      try (rewrite start_par_subprocess_ret in *);
       cvm_monad_unfold; ff with a;
       try (unfold do_start_par_thread in *);
-      try (find_eapply_lem_hyp start_par_subprocess_axiom);
+      try (find_eapply_lem_hyp start_par_subprocess_ret);
       simpl in *; repeat find_rewrite;
       repeat (find_injection; ff));
     (* At this point the only build_cvm hyp is the t1 one — find it. *)
@@ -1222,8 +1217,8 @@ Proof.
       eapply IHt1 in $h as ?; eauto; ff; try lia;
       eapply cvm_spans in $h as ?; eauto; ff
     end;
-    (* Now bring in the t2 result via parallel_vm_thread_axiom. *)
-    try (find_eapply_lem_hyp parallel_vm_thread_axiom);
+    (* Now bring in the t2 result via collect_par_subprocess_axiom. *)
+    try (find_eapply_lem_hyp collect_par_subprocess_axiom);
     try (repeat find_rewrite; simpl in *;
       eapply events_range; eauto; ff; fail);
     repeat find_rewrite; try lia;
