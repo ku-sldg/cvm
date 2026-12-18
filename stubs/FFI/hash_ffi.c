@@ -1,0 +1,101 @@
+/* CakeML FFI entry points for the CVM's provenance digests.  Every call answers
+ * [ Status : 1 byte ; payload ], status 0 ok, 1 failure, 2 output buffer too
+ * small; digests are 44 bytes of base64. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdint.h>
+#include "sha256.h"
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
+#ifdef __linux__
+#include <unistd.h>
+#endif
+
+#define B64_DIGEST_LEN 44
+
+static void emit_digest(char *a, const uint8_t digest[SHA256_DIGEST_LEN])
+{
+  char b64[B64_DIGEST_LEN + 1];
+  base64_encode(digest, SHA256_DIGEST_LEN, b64);
+  a[0] = 0;
+  memcpy(a + 1, b64, B64_DIGEST_LEN);
+}
+
+static int sha256_path(const char *path, uint8_t out[SHA256_DIGEST_LEN])
+{
+  FILE *f = fopen(path, "rb");
+  if (f == NULL) return -1;
+  sha256_ctx c;
+  sha256_init(&c);
+  uint8_t buf[65536];
+  size_t n;
+  while ((n = fread(buf, 1, sizeof buf, f)) > 0) sha256_update(&c, buf, n);
+  int bad = ferror(f);
+  fclose(f);
+  if (bad) return -1;
+  sha256_final(&c, out);
+  return 0;
+}
+
+void ffisha256_file(const char *in, const long ilen, char *a, const long alen)
+{
+  if (a == NULL || alen < 1) return;
+  if (alen < 1 + B64_DIGEST_LEN) { a[0] = 2; return; }
+  if (in == NULL || ilen <= 0 || ilen > 4096 || in[0] != '/') { a[0] = 1; return; }
+  char *path = (char *)malloc((size_t)ilen + 1);
+  if (path == NULL) { a[0] = 1; return; }
+  memcpy(path, in, (size_t)ilen);
+  path[ilen] = '\0';
+  if (strstr(path, "..") != NULL) { free(path); a[0] = 1; return; }
+  uint8_t digest[SHA256_DIGEST_LEN];
+  int rc = sha256_path(path, digest);
+  free(path);
+  if (rc != 0) { a[0] = 1; return; }
+  emit_digest(a, digest);
+}
+
+void ffisha256_bytes(const char *in, const long ilen, char *a, const long alen)
+{
+  if (a == NULL || alen < 1) return;
+  if (alen < 1 + B64_DIGEST_LEN) { a[0] = 2; return; }
+  sha256_ctx c; uint8_t digest[SHA256_DIGEST_LEN];
+  sha256_init(&c);
+  if (ilen > 0 && in != NULL) sha256_update(&c, (const uint8_t *)in, (size_t)ilen);
+  sha256_final(&c, digest);
+  emit_digest(a, digest);
+}
+
+void ffisha256_self(const char *in, const long ilen, char *a, const long alen)
+{
+  if (a == NULL || alen < 1) return;
+  if (alen < 1 + B64_DIGEST_LEN) { a[0] = 2; return; }
+  char path[4096];  /* the running executable, located through the OS, not a caller path */
+#ifdef __APPLE__
+  uint32_t sz = sizeof path;
+  if (_NSGetExecutablePath(path, &sz) != 0) { a[0] = 1; return; }
+#elif defined(__linux__)
+  ssize_t n = readlink("/proc/self/exe", path, sizeof path - 1);
+  if (n < 0) { a[0] = 1; return; }
+  path[n] = '\0';
+#else
+  a[0] = 1; return;
+#endif
+  uint8_t digest[SHA256_DIGEST_LEN];
+  if (sha256_path(path, digest) != 0) { a[0] = 1; return; }
+  emit_digest(a, digest);
+}
+
+void ffib64_encode(const char *in, const long ilen, char *a, const long alen)
+{
+  if (a == NULL || alen < 1) return;
+  long need = 4 * ((ilen + 2) / 3);
+  if (alen < 1 + need) { a[0] = 2; return; }
+  char *tmp = (char *)malloc((size_t)need + 1);
+  if (tmp == NULL) { a[0] = 1; return; }
+  base64_encode((const uint8_t *)(in == NULL ? "" : in), (size_t)(ilen < 0 ? 0 : ilen), tmp);
+  a[0] = 0;
+  memcpy(a + 1, tmp, (size_t)need);
+  free(tmp);
+}

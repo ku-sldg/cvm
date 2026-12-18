@@ -124,6 +124,9 @@ Definition unwrap_opt {A B} (opt: option A) (alt : B) : Result A B :=
   | None => err alt
   end.
 
+(* Stdlib's string order is not extracted natively; JSON_Canonical sorts keys with it. *)
+Extract Inlined Constant String.leb => "String.<=".
+
 Local Open Scope map_scope.
 
 Definition cvm_front_end : unit := 

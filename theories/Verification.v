@@ -1141,7 +1141,11 @@ Proof.
       let e := Control.hyp e in
       induction $e; simpl in *; ff with a; fail
     end).
-    eapply invoke_APPR_respects_events in H4; ff.
+    all: try (rewrite app_nil_r; reflexivity).
+    match! goal with
+    | [ h : invoke_APPR' _ _ _ _ _ = _ |- _ ] =>
+      eapply invoke_APPR_respects_events in $h; ff
+    end.
   - ff; invc H0; cvm_monad_unfold; ff;
     find_eapply_lem_hyp events_events_fix_eq;
     simpl in *; repeat find_rewrite;
