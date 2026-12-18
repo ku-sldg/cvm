@@ -29,11 +29,7 @@ Record Prov_Static := mkProvStatic {
   ps_evidence : BS ;
 }.
 
-(* The CVM's own printing of a parsed input, keys sorted (JSON_Canonical.v):
-   the bytes the input digests are over, and what [cvm --canonical] prints. *)
-Definition canonical_string {A} `{Jsonifiable A} (x : A) : string :=
-  to_string (JSON_canonicalize (to_JSON x)).
-
+(* canonical_string is copland-spec JSON_Canonical's: the verified tool digests with the same definition. *)
 Definition canonical_digest {A} `{Jsonifiable A} (x : A) : BS :=
   digest_string (canonical_string x).
 
