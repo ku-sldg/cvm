@@ -5,9 +5,9 @@ structure IO_Axioms = struct
      System_Types.coq_IP_Port -> string -> (string, string)
      ResultMonad.coq_Result **)
 
-    fun decodeUUID (u : System_Types.coq_IP_Port) = 
+    fun decodeUUID (u : System_Types.coq_IP_Port) =
       (* Splits at ":" character, into (ip, port) *)
-      let val colonInt = 
+      let val colonInt =
             case (String.findi (fn c => (Char.chr 58) = c) 0 u) of
               None => raise FalseException "Unable to decode UUID, no splitting ':' found"
               | Some v => v
@@ -24,7 +24,7 @@ structure IO_Axioms = struct
   val make_network_request : (System_Types.coq_IP_Port -> string -> (string,
                             string) ResultMonad.coq_Result) =
     (fn ipport => fn reqstr =>
-    let 
+    let
       val (ip, port) = decodeUUID ipport
       (* val _ = print ("Decoded UUID to: " ^ ip ^ ":" ^ (Int.toString port) ^ "\n") *)
       val socket = SocketFFI.connect ip port
@@ -47,7 +47,7 @@ structure IO_Axioms = struct
   val make_fs_request : (System_Types.coq_FS_Location -> string -> (string,
                        string) ResultMonad.coq_Result) =
     (fn path => fn reqstr =>
-      (let 
+      (let
         (* val _ = print ("Sending a request to the FS: " ^ path ^ "\n") *)
         val resp = SysFFI.c_exec_process_io path reqstr
         (* val _ = print ("Got back a response from the ASP: \n" ^ resp ^ "\n") *)
@@ -65,19 +65,22 @@ structure IO_Axioms = struct
     (fn a => a)
    (* failwith "AXIOM TO BE REALIZED (CVM.IO_Axioms.aspid_to_fs_location)" *)
 
- (** val parallel_vm_thread :
-     Term_Defs_Core.coq_Loc -> Term_Defs_Core.coq_Plc ->
-     Term_Defs_Core.coq_Evidence -> Term_Defs_Core.coq_Term ->
-     (Term_Defs_Core.coq_Evidence, St.coq_CVM_Error) ResultMonad.coq_Result **)
+ (** val spawn_cvm_process :
+     Term_Defs_Core.coq_Loc -> string -> (unit, string) ResultMonad.coq_Result **)
 
- val parallel_vm_thread : (Term_Defs_Core.coq_Loc -> Term_Defs_Core.coq_Plc
-                          -> Term_Defs_Core.coq_Evidence ->
-                          Term_Defs_Core.coq_Term ->
-                          (Term_Defs_Core.coq_Evidence, St.coq_CVM_Error)
-                          ResultMonad.coq_Result) =
-    fn loc => fn plc => fn ev => fn term =>
-      ResultMonad.Coq_err 
-        (St.Coq_dispatch_error 
-          (Attestation_Session.Runtime "PARALLEL VM THREAD NOT IMPLEMENTED"))
-   (* failwith "AXIOM TO BE REALIZED (CVM.IO_Axioms.parallel_vm_thread)" *)
+  val spawn_cvm_process : (Term_Defs_Core.coq_Loc -> string ->
+                          (unit, string) ResultMonad.coq_Result) =
+    (fn loc => fn bundle =>
+      (SysFFI.c_spawn_par_process loc bundle; ResultMonad.Coq_res ())
+      handle SysFFI.Exception e => ResultMonad.Coq_err e)
+
+ (** val collect_cvm_process :
+     Term_Defs_Core.coq_Loc -> (string, string) ResultMonad.coq_Result **)
+
+  val collect_cvm_process : (Term_Defs_Core.coq_Loc ->
+                            (string, string) ResultMonad.coq_Result) =
+    (fn loc =>
+      ResultMonad.Coq_res (SysFFI.c_collect_par_process loc)
+      handle SysFFI.Exception e => ResultMonad.Coq_err e)
+
 end

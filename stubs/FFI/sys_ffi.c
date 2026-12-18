@@ -7,6 +7,10 @@
 #include <errno.h>
 #include <unistd.h>
 #include <sys/wait.h>
+#include <fcntl.h>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
 #include "shared_ffi_fns.h"
 #include "buffer_manager.h"
 
@@ -17,6 +21,7 @@
 #define PIPE_ERROR 0xe3
 
 #define STDIN_WRITE_ERROR 0xe5
+#define PAR_TABLE_ERROR 0xe6
 #define FAILED_TO_READ_FILE 0xed
 #define FAILED_TO_REALLOC_BUFFER 0xee
 #define FAILED_TO_ALLOCATE_BUFFER 0xef
@@ -322,7 +327,7 @@ void ffiexec_process_io(const char *commandIn, const long clen, char *a, const l
     close(stdout_pipe[1]);
 
     // Execute the process (no shell involved — direct exec)
-    execl(process_path, process_path, (char *)NULL);
+    execl(process_path, process_path, "--stdin", (char *)NULL);
 
     // If execl returns, it failed.
     // Note: The error message is written to the child's stderr, which is not
@@ -458,4 +463,229 @@ void ffiexec_process_io(const char *commandIn, const long clen, char *a, const l
 
   a[RESPONSE_CODE_START] = SUCCESS;
   DEBUG_PRINTF("ffiexec_process_io: Function completed successfully\n");
+}
+
+/* ── Parallel branches ─────────────────────────────────────────────────────
+ * A bpar branch runs in a child CVM: this same executable, started with
+ * --stdin and fed its request on that pipe. The child's stdout pipe and pid
+ * wait here, keyed by the branch's Copland location, until the parent
+ * collects the branch. The table belongs to one process, so a child's own
+ * branches never meet its parent's.
+ * ────────────────────────────────────────────────────────────────────────── */
+#define PAR_MAX 64
+
+struct par_handle { int in_use; int loc; int fd; pid_t pid; };
+static struct par_handle par_handles[PAR_MAX];
+
+static int par_put(int loc, int fd, pid_t pid)
+{
+  int slot = -1;
+  for (int i = 0; i < PAR_MAX; i++)
+  {
+    if (par_handles[i].in_use && par_handles[i].loc == loc) return -1;
+    if (!par_handles[i].in_use && slot < 0) slot = i;
+  }
+  if (slot < 0) return -1;
+  par_handles[slot] = (struct par_handle){ 1, loc, fd, pid };
+  return 0;
+}
+
+static int par_take(int loc, int *fd, pid_t *pid)
+{
+  for (int i = 0; i < PAR_MAX; i++)
+    if (par_handles[i].in_use && par_handles[i].loc == loc)
+    {
+      *fd = par_handles[i].fd;
+      *pid = par_handles[i].pid;
+      par_handles[i].in_use = 0;
+      return 0;
+    }
+  return -1;
+}
+
+/* The running executable's path, so a child is always this same CVM. */
+static int self_exe_path(char *buf, size_t len)
+{
+#ifdef __APPLE__
+  uint32_t size = (uint32_t)len;
+  if (_NSGetExecutablePath(buf, &size) != 0) return -1;
+  char *real = realpath(buf, NULL);
+  if (real == NULL) return -1;
+  if (strlen(real) >= len) { free(real); return -1; }
+  strcpy(buf, real);
+  free(real);
+  return 0;
+#else
+  ssize_t n = readlink("/proc/self/exe", buf, len - 1);
+  if (n < 0) return -1;
+  buf[n] = '\0';
+  return 0;
+#endif
+}
+
+/* ffispawn_par_process
+ * Input:  [ Loc : 4 bytes (big-endian) ; Bundle : remaining bytes ]
+ * Output: [ SuccessCode : 1 byte ]
+ * Forks a child CVM (--stdin), writes Bundle to its stdin and records its
+ * stdout pipe and pid under Loc. Does not wait. */
+void ffispawn_par_process(const char *commandIn, const long clen, char *a, const long alen)
+{
+  if (a == NULL || alen < 1) return;
+  if (commandIn == NULL || clen < 4) { a[0] = INPUT_DECODE_ERROR; return; }
+
+  int         loc        = qword_to_int((unsigned char *)commandIn);
+  const char *bundle     = commandIn + 4;
+  size_t      bundle_len = (size_t)clen - 4;
+
+  char self_path[PATH_MAX];
+  if (self_exe_path(self_path, sizeof self_path) != 0) { a[0] = PATH_ERROR; return; }
+
+  int stdin_pipe[2], stdout_pipe[2];
+  if (pipe(stdin_pipe) != 0) { a[0] = PIPE_ERROR; return; }
+  if (pipe(stdout_pipe) != 0)
+  {
+    safe_close(stdin_pipe[0]); safe_close(stdin_pipe[1]);
+    a[0] = PIPE_ERROR;
+    return;
+  }
+
+  pid_t pid = fork();
+  if (pid < 0)
+  {
+    safe_close(stdin_pipe[0]); safe_close(stdin_pipe[1]);
+    safe_close(stdout_pipe[0]); safe_close(stdout_pipe[1]);
+    a[0] = FORK_ERROR;
+    return;
+  }
+
+  if (pid == 0)
+  {
+    close(stdin_pipe[1]);
+    if (dup2(stdin_pipe[0], STDIN_FILENO) < 0) _exit(127);
+    close(stdin_pipe[0]);
+    close(stdout_pipe[0]);
+    if (dup2(stdout_pipe[1], STDOUT_FILENO) < 0) _exit(127);
+    close(stdout_pipe[1]);
+    execl(self_path, self_path, "--stdin", (char *)NULL);
+    fprintf(stderr, "ffispawn_par_process: execl failed for '%s': %s\n",
+            self_path, strerror(errno));
+    _exit(127);
+  }
+
+  safe_close(stdin_pipe[0]);
+  safe_close(stdout_pipe[1]);
+  fcntl(stdout_pipe[0], F_SETFD, FD_CLOEXEC); /* later children must not inherit it */
+
+  if (bundle_len > 0 && write_all(stdin_pipe[1], bundle, bundle_len) != 0)
+  {
+    safe_close(stdin_pipe[1]); safe_close(stdout_pipe[0]);
+    waitpid(pid, NULL, 0);
+    a[0] = STDIN_WRITE_ERROR;
+    return;
+  }
+  safe_close(stdin_pipe[1]); /* EOF: the child can finish reading stdin */
+
+  if (par_put(loc, stdout_pipe[0], pid) != 0)
+  {
+    safe_close(stdout_pipe[0]);
+    waitpid(pid, NULL, 0);
+    a[0] = PAR_TABLE_ERROR;
+    return;
+  }
+  a[0] = SUCCESS;
+  DEBUG_PRINTF("ffispawn_par_process: loc=%d pid=%d\n", loc, pid);
+}
+
+/* fficollect_par_process
+ * Input:  [ Loc : 4 bytes (big-endian) ]
+ * Output: buffer-manager header, as ffiexec_process_io.
+ * Waits for the child recorded under Loc and returns its stdout. */
+void fficollect_par_process(const char *commandIn, const long clen, char *a, const long alen)
+{
+  const uint8_t RESPONSE_CODE_START    = 0;
+  const uint8_t OUTPUT_LENGTH_START    = 1;
+  const uint8_t OUTPUT_BUFFER_ID_START = 5;
+  const uint8_t HEADER_LENGTH          = 9;
+
+  if (commandIn == NULL || a == NULL || alen < HEADER_LENGTH || clen < 4)
+  {
+    if (a != NULL && alen >= 1) a[0] = INPUT_DECODE_ERROR;
+    return;
+  }
+  memset(a, 0, (size_t)alen);
+
+  int   loc = qword_to_int((unsigned char *)commandIn);
+  int   pipe_read_fd;
+  pid_t pid;
+  if (par_take(loc, &pipe_read_fd, &pid) != 0)
+  {
+    DEBUG_PRINTF("fficollect_par_process: no branch at loc=%d\n", loc);
+    a[RESPONSE_CODE_START] = PAR_TABLE_ERROR;
+    return;
+  }
+  DEBUG_PRINTF("fficollect_par_process: loc=%d fd=%d pid=%d\n", loc, pipe_read_fd, pid);
+
+  FILE *child_stdout = fdopen(pipe_read_fd, "r");
+  if (child_stdout == NULL)
+  {
+    DEBUG_PRINTF("fficollect_par_process: fdopen failed: %s\n", strerror(errno));
+    a[RESPONSE_CODE_START] = FILE_READ_ERROR;
+    return;
+  }
+
+  char  *buffer        = NULL;
+  size_t output_length = 0;
+  uint8_t out_code = read_until_eof(child_stdout, 4096, &buffer, &output_length);
+  fclose(child_stdout); /* also closes pipe_read_fd */
+
+  int status = 0;
+  pid_t wp;
+  do { wp = waitpid(pid, &status, 0); } while (wp < 0 && errno == EINTR);
+
+  if (wp < 0)
+  {
+    if (buffer) free(buffer);
+    a[RESPONSE_CODE_START] = FILE_READ_ERROR;
+    return;
+  }
+  if (WIFEXITED(status) && WEXITSTATUS(status) != 0)
+  {
+    DEBUG_PRINTF("fficollect_par_process: child exited with code %d\n", WEXITSTATUS(status));
+    if (buffer) free(buffer);
+    a[RESPONSE_CODE_START] = FILE_CLOSE_ERROR;
+    return;
+  }
+  if (WIFSIGNALED(status))
+  {
+    DEBUG_PRINTF("fficollect_par_process: child killed by signal %d\n", WTERMSIG(status));
+    if (buffer) free(buffer);
+    a[RESPONSE_CODE_START] = FILE_CLOSE_ERROR;
+    return;
+  }
+
+  if (out_code != SUCCESS || buffer == NULL)
+  {
+    if (buffer) free(buffer);
+    a[RESPONSE_CODE_START] = (out_code != SUCCESS) ? out_code : FAILED_TO_ALLOCATE_BUFFER;
+    return;
+  }
+  if (output_length > UINT32_MAX)
+  {
+    free(buffer);
+    a[RESPONSE_CODE_START] = NEED_MORE_THAN_32_BITS_FOR_LENGTH;
+    return;
+  }
+
+  int buffer_id = set_new_buffer((long)output_length, buffer);
+  if (buffer_id < 0)
+  {
+    free(buffer);
+    a[RESPONSE_CODE_START] = FAILED_TO_ALLOCATE_BUFFER;
+    return;
+  }
+
+  int_to_qword((int)output_length, (unsigned char *)&a[OUTPUT_LENGTH_START]);
+  int_to_qword(buffer_id,          (unsigned char *)&a[OUTPUT_BUFFER_ID_START]);
+  a[RESPONSE_CODE_START] = SUCCESS;
+  DEBUG_PRINTF("fficollect_par_process: collected %zu bytes from pid=%d\n", output_length, pid);
 }

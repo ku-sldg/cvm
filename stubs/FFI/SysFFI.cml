@@ -3,37 +3,61 @@
 structure SysFFI = struct
   exception Exception string
 
-  local 
-      fun ffi_system x y = #(system) x y
-      fun ffi_exec_process_io x y = #(exec_process_io) x y
+  local
+      fun ffi_system              x y = #(system)               x y
+      fun ffi_exec_process_io     x y = #(exec_process_io)      x y
+      fun ffi_spawn_par_process   x y = #(spawn_par_process)    x y
+      fun ffi_collect_par_process x y = #(collect_par_process)  x y
   in
+
     (**
      * c_exec_process_io: Spawn a process and communicate via stdin/stdout.
-     *
-     * The process at `process` is executed directly via fork/exec.
-     * `arg_str` is written to the process's stdin, then stdin is closed
-     * (sending EOF). The process's stdout is read and returned.
+     * Blocks until the child exits and returns its stdout.
      *
      * Input encoding sent to FFI:
      *   [ ProcessPathLength : 4 bytes (big-endian) ;
      *     ProcessPath       : ProcessPathLength bytes ;
      *     ArgString         : remaining bytes ]
-     *
-     * @param process  Absolute path to the executable
-     * @param arg_str  String to write to the process's stdin
-     * @return         The process's stdout output as a string
      *)
-    fun c_exec_process_io (process : string) (arg_str : string) = 
-      let val process_bs = BString.fromString process
+    fun c_exec_process_io (process : string) (arg_str : string) =
+      let val process_bs     = BString.fromString process
           val process_len_bs = BString.int_to_qword (BString.length process_bs)
-          val arg_bs = BString.fromString arg_str
-          val payload = BString.concat (BString.concat process_len_bs process_bs) arg_bs
-          val resp_bs = FFI.buffered_call ffi_exec_process_io payload
-      in 
+          val arg_bs         = BString.fromString arg_str
+          val payload        = BString.concat (BString.concat process_len_bs process_bs) arg_bs
+          val resp_bs        = FFI.buffered_call ffi_exec_process_io payload
+      in
         BString.toString resp_bs
       end
       handle Exception e => raise (Exception e)
            | _ => raise (Exception "Unknown Error thrown from c_exec_process_io, likely check that the word8 array is right length that is expected and not accessing something outside of its bounds")
+
+    (**
+     * c_spawn_par_process: fork a child CVM for the bpar branch at loc and
+     * hand it bundle on stdin; returns at once. The child's stdout pipe and
+     * pid stay on the C side, keyed by loc, until c_collect_par_process.
+     *
+     * Payload: [ Loc : 4 bytes (big-endian) ; Bundle : remaining bytes ]
+     *)
+    fun c_spawn_par_process (loc : int) (bundle : string) =
+      let val payload = BString.concat (BString.int_to_qword loc) (BString.fromString bundle)
+          val status  = BString.hd (FFI.call ffi_spawn_par_process 1 payload)
+      in
+        if status <> FFI.success
+        then raise (Exception ("c_spawn_par_process failed with status: "
+                               ^ Int.toString (Word8.toInt status)))
+        else ()
+      end
+      handle Exception e => raise (Exception e)
+           | _ => raise (Exception "Unknown Error thrown from c_spawn_par_process")
+
+    (**
+     * c_collect_par_process: wait for the child spawned at loc and return its stdout.
+     *)
+    fun c_collect_par_process (loc : int) =
+      BString.toString (FFI.buffered_call ffi_collect_par_process (BString.int_to_qword loc))
+      handle Exception e => raise (Exception e)
+           | _ => raise (Exception "Unknown Error thrown from c_collect_par_process")
+
   end
 
 end
