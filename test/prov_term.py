@@ -13,9 +13,7 @@ One real CVM run per case:
      and track the term and the initial evidence;
   5. a prov block over an unregistered ASP fails Unavailable, as the bare ASP would;
   6. the caller may repeat a built-in entry verbatim but not retype it;
-  7. bpar: a block over both branches, and a block inside the subprocess branch,
-     each measured by the CVM that runs it;
-  8. @q[prov t] and prov (@q[t]) against a second place served by cvm-mcp's
+  7. @q[prov t] and prov (@q[t]) against a second place served by cvm-mcp's
      am_place.py (skipped if pyzmq is missing).
 """
 import base64, hashlib, json, os, subprocess, sys, tempfile
@@ -63,9 +61,6 @@ def hashfile(path=HASHFILE):
 def att(q, t):
     return {"TERM_CONSTRUCTOR": "att", "TERM_BODY": [q, t]}
 
-
-def bpar(path, a, b):
-    return {"TERM_CONSTRUCTOR": "bpar", "TERM_BODY": [path, a, b]}
 
 
 def invoke(sess, term, manifest=MANIFEST, evidence=MT, extra=()):
@@ -186,22 +181,7 @@ check(r is not None and r == [cvm_sha], f"a bare prov:self outside a block is se
 r, _, e = run(session(types), prov(lseq(aspc("prov:version", {}), hashfile())))
 check(r is not None and len(r) == 9 and r[8] == ver and r[6] == r[7] == hf_sha, f"a bare prov:version inside a block is not measured (6 + 1 + 2 slots, got {None if r is None else len(r)}) {e[:100] if r is None else ''}")
 
-# --- 7: bpar ----------------------------------------------------------------
-cvm_bin = ["--cvm_binary", CVM]
-r, et8, e = run(session(types), prov(bpar("both_paths", hashfile(), hashfile(CVM))), extra=cvm_bin)
-# the stack sits beside the bpar, so both_paths hands each branch the (empty) evidence as written
-check(r is not None and len(r) == 10, f"prov over a bpar measures both branches (6 + 2 + 2 = 10 slots, got {None if r is None else len(r)}) {e[:120] if r is None else ''}")
-if r:
-    check(r[6] == r[7] == hf_sha and r[8] == hf_sha and r[9] == cvm_sha, "each branch: its measurement beside its ASP, after the one stack")
-r, _, e = run(session(types), bpar("both_paths", prov(hashfile()), prov(hashfile())), extra=cvm_bin)
-check(r is not None and len(r) == 16, f"a block in each bpar branch gives two stacks (16 slots, got {None if r is None else len(r)}) {e[:120] if r is None else ''}")
-if r:
-    left, right = r[:8], r[8:]
-    check(left[0] == right[0] == cvm_sha, "the subprocess reports the same prov:self as its parent")
-    check(left[4] != right[4] and left[3] != right[3] and left[5] == right[5] and left[2] == right[2],
-          "the subprocess digests the inputs it received: its branch term and the compiled session; evidence and manifest agree")
-
-# --- 8: @q[prov t] -----------------------------------------------------------
+# --- 7: @q[prov t] -----------------------------------------------------------
 try:
     import zmq  # noqa: F401
     have_zmq = True

@@ -465,10 +465,10 @@ built-in ids and params in `Built_In_Params.v`, the canonical printer
    fragment and conflict rule; the hashing FFI ported from the side-car
    branch; six vacuous `prov` cases in `Verification.v` (the other six close
    by themselves); `test/prov_term.py`, 23 checks against asp-libs.
-4. Tests (done 2026-12-09, `test/prov_term.py`, 36 checks): a repeated
+4. Tests (done 2026-12-09, `test/prov_term.py`, 31 checks): a repeated
    ASP; nesting; `@q[prov t]` and `prov (@q[t])` against a second place run
-   by cvm-mcp's `am_place.py`; `bpar` with the block outside and inside the
-   branches.
+   by cvm-mcp's `am_place.py`. The `bpar` checks (block outside and inside
+   the branches) return with the parallel-execution branch (cvm#13).
    `prov t -> !` over the cvm-mcp protocols moves to step 5 with the
    `term_prov` builder.
 5. Tooling and pybb (done 2026-12-09): rust-am-lib `feature/prov`
