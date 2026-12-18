@@ -3,7 +3,8 @@
 From RocqCandy Require Import All.
 From RocqJSON Require Import JSON.
 From CoplandSpec Require Import Term_Defs Attestation_Session Interface.Interface
-  Built_In_Params JSON_Canonical Prov_Context.
+  Prov_Elab Prov_Context.
+From RocqJSON Require Import JSON_Canonical.
 From CoplandManifestTools Require Import Manifest.
 From CVM Require Import IO_Utils.
 
@@ -29,7 +30,7 @@ Record Prov_Static := mkProvStatic {
   ps_evidence : BS ;
 }.
 
-(* canonical_string is copland-spec JSON_Canonical's: the verified tool digests with the same definition. *)
+(* canonical_string is rocq-json's: the verified tool digests with the same definition. *)
 Definition canonical_digest {A} `{Jsonifiable A} (x : A) : BS :=
   digest_string (canonical_string x).
 
@@ -42,10 +43,10 @@ Definition compute_prov_static (am : Manifest) (ats : Attestation_Session)
         (canonical_digest t) (canonical_digest e)).
 
 Definition prov_input_digest (ps : Prov_Static) (which : string) : Result BS string :=
-  if dec_eq which prov_input_manifest then res (ps_manifest ps)
-  else if dec_eq which prov_input_session then res (ps_session ps)
-  else if dec_eq which prov_input_term then res (ps_term ps)
-  else if dec_eq which prov_input_evidence then res (ps_evidence ps)
+  if dec_eq which "manifest" then res (ps_manifest ps)
+  else if dec_eq which "session" then res (ps_session ps)
+  else if dec_eq which "term" then res (ps_term ps)
+  else if dec_eq which "evidence" then res (ps_evidence ps)
   else err ("prov:input: unknown input '" ++ which ++ "'").
 
 (** * Resolution shared with the dispatcher: the binary measured is the binary executed. *)

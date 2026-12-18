@@ -204,7 +204,7 @@ if have_zmq:
         check(r is not None and len(r) == 8, f"@P1[prov t]: q runs the elaborated block (8 slots, got {None if r is None else len(r)}) {e[:160] if r is None else ''}")
         if r:
             check(r[0] == cvm_sha and r[6] == r[7] == hf_sha, "q's prov:self and prov:asp are q's own binaries (same install here)")
-            check(r[4] != in_term, "q digests the term it received, the core subterm")
+            check(r[4] == in_term, "q digests the elaborated block it received, as a local run of the block does")
         r, _, e = run(sess_q, prov(att("P1", hashfile())))
         check(r is not None and len(r) == 8, f"prov (@P1[t]): stack here, measurement at q (8 slots, got {None if r is None else len(r)}) {e[:160] if r is None else ''}")
         if r:
