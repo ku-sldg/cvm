@@ -357,16 +357,25 @@ Hint Unfold get_cvm_policy : cvm.
 
 (* Remote communication primitives *)
 
+Definition errStr_remote_evidence_size : string :=
+  "Remote reply has the wrong number of raw evidence values for the dispatched term".
+Definition errStr_remote_evidence_type : string :=
+  "Remote reply claims an evidence type other than the one the dispatched term produces".
+
+(* The reply's evidence type is computed here from the term; the peer supplies only raw values. *)
 Definition do_remote (sc : Session_Config) (pTo: Plc) (e : Evidence) (tm:Term) 
     : Result Evidence CVM_Error :=
-  (* There is assuredly a better way to do it than this *)
   let '(mkAtt_Sess my_plc plc_map pk_map G) := (session_config_decompiler sc) in
-  (* We need  to update the Att Session to tell the next plc how
-  they should be tagging their stuff (basically who they are
-  in the protocol) *)
+  (* The next place is told who it is in the protocol. *)
   let new_att_sess := (mkAtt_Sess pTo plc_map pk_map G) in
   match (plc_map ![ pTo ]) with 
   | Some IP_Port => 
+      match eval (session_context sc) pTo (get_et e) tm with
+      | err msg => err (dispatch_error (Runtime msg))
+      | res et' =>
+      match et_size (session_context sc) et' with
+      | err msg => err (dispatch_error (Runtime msg))
+      | res n =>
       let remote_req := (mkPRReq new_att_sess my_plc e tm) in
       let js_req := to_JSON remote_req in
       let resp_res := make_JSON_Network_Request IP_Port js_req in
@@ -376,15 +385,35 @@ Definition do_remote (sc : Session_Config) (pTo: Plc) (e : Evidence) (tm:Term)
           | res resp => 
               let '(mkPRResp success ev) := resp in
               if success 
-              then res ev 
+              then
+                let '(evc bits et_claimed) := ev in
+                if Nat.eqb (List.length bits) n
+                then
+                  if dec_eq et_claimed et'
+                  then res (evc bits et')
+                  else err (dispatch_error (Runtime errStr_remote_evidence_type))
+                else err (dispatch_error (Runtime errStr_remote_evidence_size))
               else err (dispatch_error (Runtime errStr_remote_am_failure))
           | err msg => err (dispatch_error (Runtime msg)) 
           end
       | err msg => err (dispatch_error (Runtime msg))
       end
+      end
+      end
   | None => err (dispatch_error Unavailable)
   end.
-(* We make this Opaque because we want to hide its implementation details: we axiomatically manage remote calls instead *)
+
+Lemma do_remote_spec : forall sc q e t e',
+  do_remote sc q e t = res e' ->
+  eval (session_context sc) q (get_et e) t = res (get_et e') /\
+  wf_Evidence (session_context sc) e'.
+Proof.
+  unfold do_remote; intros; ff;
+  econstructor > [ | eassumption ];
+  eapply PeanoNat.Nat.eqb_eq; eassumption.
+Qed.
+
+(* Opaque: callers reason about remote calls through do_remote_spec. *)
 Global Opaque do_remote.
 
 Definition doRemote_session' (pTo:Plc) (e:Evidence) (t:Term) 
