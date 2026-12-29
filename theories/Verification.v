@@ -725,8 +725,7 @@ Proof.
     ff; repeat find_rewrite; simpl in *; eauto.
     eapply invoke_APPR'_evidence in H; ff.
   - cvm_monad_unfold; ff.
-    find_eapply_lem_hyp do_remote_res_axiom; ff.
-    find_eapply_lem_hyp IHt; ff.
+    find_eapply_lem_hyp do_remote_spec; ff.
   - ff with u, a; cvm_monad_unfold; ff;
     try (match! goal with
     | [ h1 : build_cvm _ ?_t1 _ _ = _,
@@ -748,7 +747,6 @@ Proof.
     destruct e;
     find_eapply_lem_hyp IHt1; ff;
     find_eapply_lem_hyp IHt2; ff.
-    Unshelve. eapply 0.
 Qed.
 
 (** * Lemma:  CVM increases event IDs according to event_id_span' denotation. *)
@@ -988,9 +986,7 @@ Proof.
       f_equal; lia).
     eapply wf_Evidence_invoke_APPR; eauto; destruct e; ff.
   - ff;
-    find_eapply_lem_hyp do_remote_res_axiom; eauto; ff.
-    Unshelve. 
-    eapply 0.
+    find_eapply_lem_hyp do_remote_spec; ff.
   - ff.
   - ff; simpl in *.
     eapply IHt1 in Heq > [ | eapply wf_Evidence_proc_left; ff ].
@@ -1151,9 +1147,7 @@ Proof.
       eapply events_size_plc_irrel; eauto);
     ff;
     repeat (rewrite <- app_assoc); eauto.
-    find_eapply_lem_hyp do_remote_res_axiom; ff.
-    find_eapply_lem_hyp cvm_evidence_type; ff.
-    Unshelve. eapply 0.
+    find_eapply_lem_hyp do_remote_spec; ff.
 
   - ff; cvm_monad_unfold; ff.
     match! goal with
