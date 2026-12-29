@@ -365,8 +365,11 @@ Definition errStr_remote_evidence_type : string :=
 (* The reply's evidence type is computed here from the term; the peer supplies only raw values. *)
 Definition do_remote (sc : Session_Config) (pTo: Plc) (e : Evidence) (tm:Term) 
     : Result Evidence CVM_Error :=
+  (* There is assuredly a better way to do it than this *)
   let '(mkAtt_Sess my_plc plc_map pk_map G) := (session_config_decompiler sc) in
-  (* The next place is told who it is in the protocol. *)
+  (* We need  to update the Att Session to tell the next plc how
+  they should be tagging their stuff (basically who they are
+  in the protocol) *)
   let new_att_sess := (mkAtt_Sess pTo plc_map pk_map G) in
   match (plc_map ![ pTo ]) with 
   | Some IP_Port => 
