@@ -327,7 +327,7 @@ void ffiexec_process_io(const char *commandIn, const long clen, char *a, const l
     close(stdout_pipe[1]);
 
     // Execute the process (no shell involved — direct exec)
-    execl(process_path, process_path, "--stdin", (char *)NULL);
+    execl(process_path, process_path, (char *)NULL);
 
     // If execl returns, it failed.
     // Note: The error message is written to the child's stderr, which is not

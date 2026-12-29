@@ -206,7 +206,7 @@ Proof.
   try (  solve [ eapply invoke_APPR_deterministic; ff ]);
 
   try (unfold do_start_par_thread in *);
-  repeat ((rewrite start_par_subprocess_ret in *); ff; cvm_monad_unfold; ff).
+  repeat ((unfold start_par_subprocess in *); ff; cvm_monad_unfold; ff).
 Qed.
 
 Lemma appr_events'_errs_deterministic : forall G p e e' i1 e1,
@@ -321,7 +321,9 @@ Proof.
       try (eapply events_fix_errs_deterministic in $h1; try (eapply $h2); ff; try eauto; fail)
     end); fail);
       try (unfold do_start_par_thread in *);
-  repeat ((rewrite start_par_subprocess_ret in *); ff; cvm_monad_unfold; ff).
+  repeat ((unfold start_par_subprocess in *);
+    try (rewrite spawn_cvm_process_loc_irrel with (l2 := 0) in *);
+    ff; cvm_monad_unfold; ff).
 Qed.
 
 Lemma invoke_APPR'_spans : forall G' et r e' sc c i st eo,
@@ -793,7 +795,7 @@ Proof.
     destruct e;
     find_eapply_lem_hyp IHt1; ff with l;
       try (unfold do_start_par_thread in *);
-  repeat ((rewrite start_par_subprocess_ret in *); ff; cvm_monad_unfold; ff); lia.
+  repeat ((unfold start_par_subprocess in *); ff; cvm_monad_unfold; ff); lia.
 Qed.
 
 Lemma wf_Evidence_split : forall G r1 r2 et1 et2,
@@ -1008,9 +1010,12 @@ Proof.
     ff; eauto with wf_Evidence.
   - ff; simpl in *;
     try (unfold do_start_par_thread in *);
-  repeat ((rewrite start_par_subprocess_ret in *); ff; cvm_monad_unfold; ff).
+  repeat ((unfold start_par_subprocess in *); ff; cvm_monad_unfold; ff).
     find_eapply_lem_hyp collect_par_subprocess_axiom; ff.
-    eapply IHt1 in Heq1 > [ | eapply wf_Evidence_proc_left; ff ].
+    match! goal with
+    | [ h : build_cvm _ t1 _ _ = _ |- _ ] =>
+      eapply IHt1 in $h > [ | eapply wf_Evidence_proc_left; ff ]
+    end.
     destruct e;
     ff; eauto with wf_Evidence.
 
@@ -1199,16 +1204,15 @@ Proof.
     eapply events_range; eauto; ff with a).
   - destruct e; Control.enter (fun () =>
     ff with a; invc H0; ff with a;
-    (* Normalize start_par_subprocess → res tt before ff sees it,
+    (* Unfold start_par_subprocess so ff splits on the spawn result,
        keeping collect_par_subprocess_axiom (for collect_par_subprocess / t2)
        out of the loop so only one build_cvm hypothesis exists when we
        apply IHt1.  We then find that hypothesis dynamically via match!. *)
     cvm_monad_unfold;
     repeat (
-      try (rewrite start_par_subprocess_ret in *);
+      try (unfold start_par_subprocess in *);
       cvm_monad_unfold; ff with a;
       try (unfold do_start_par_thread in *);
-      try (find_eapply_lem_hyp start_par_subprocess_ret);
       simpl in *; repeat find_rewrite;
       repeat (find_injection; ff));
     (* At this point the only build_cvm hyp is the t1 one — find it. *)

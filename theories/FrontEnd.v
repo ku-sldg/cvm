@@ -31,6 +31,7 @@ Local Open Scope string_scope.
 Here is the usage we are aiming for:
 
 cvm [--manifest <manifest_json_value> | --manifest_file <manifest_file_path>.json] --asp_bin <asp_bin_file_location> [--req <req_json_value> | --req_file <req_file_path>.json]
+cvm --stdin
 
 Where the manifest can be provided either as a JSON string or as a file path, and the request can also be provided either as a JSON string or as a file path.
 
@@ -56,10 +57,11 @@ Definition manifest_file_arg_spec : arg_spec := {|
   arg_default := None
 |}.
 
+(* Not required by the spec: a --stdin run takes it from the bundle. *)
 Definition asp_bin_arg_spec : arg_spec := {|
   arg_name := "asp_bin";
   arg_kind := ArgOption;
-  arg_required := true;
+  arg_required := false;
   arg_help := "The ASP binary file location.";
   arg_default := None
 |}.
@@ -69,6 +71,14 @@ Definition request_arg_spec : arg_spec := {|
   arg_kind := ArgOption;
   arg_required := false;
   arg_help := "The JSON value of the request for the CVM to execute";
+  arg_default := None
+|}.
+
+Definition stdin_arg_spec : arg_spec := {|
+  arg_name := "stdin";
+  arg_kind := ArgFlag;
+  arg_required := false;
+  arg_help := "Read one CVM_Subprocess_Request (configuration and request) from standard input instead of the other arguments.";
   arg_default := None
 |}.
 
@@ -134,35 +144,22 @@ Definition unwrap_opt {A B} (opt: option A) (alt : B) : Result A B :=
    val and would read stdin at startup, whichever mode was selected. *)
 Definition read_all_stdin (_ : unit) : string := TextIO.inputAll TextIO.stdIn.
 
-(* True iff [flag] appears in the argument list. Used to select --stdin mode. *)
-Fixpoint args_has_flag (flag : string) (l : list string) : bool :=
-  match l with
-  | [] => false
-  | a :: rest => if String.eqb a flag then true else args_has_flag flag rest
-  end.
-
 Local Open Scope map_scope.
 
 Definition cvm_front_end : unit :=
   let comname := CommandLine.name tt in
   let comargs := CommandLine.arguments tt in
-  if args_has_flag "--stdin" comargs then
-    let runtime : Result string string := (
+  let args_spec :=
+    [stdin_arg_spec; log_level_arg_spec; manifest_arg_spec; manifest_file_arg_spec;
+     asp_bin_arg_spec; request_arg_spec; request_file_arg_spec] in
+  let runtime : Result string string := (
+    args_res <- gather_args_stub comname comargs args_spec ;;
+    stdin_arg <- unwrap_opt (args_res ![ "stdin" ]) "Stdin argument was not parsed." ;;
+    if arg_found stdin_arg then
       js <- from_string (read_all_stdin tt) ;;
       '(mkSubprocReq conf req) <- from_JSON js ;;
       run_protocol conf req
-    ) in
-    match runtime with
-    | res resp_str => TextIO.printLn resp_str
-    | err e => TextIO.printLn_err ("Error in CVM Execution (stdin mode): " ++ e)
-    end
-  else
-  (* Normal CLI mode *)
-  let args_spec :=
-    [log_level_arg_spec; manifest_arg_spec; manifest_file_arg_spec;
-     asp_bin_arg_spec; request_arg_spec; request_file_arg_spec] in
-  let runtime := (
-    args_res <- gather_args_stub comname comargs args_spec ;;
+    else
     (* let _ := log Debug Debug (to_string args_res) in *)
     (* First get the logging level *)
     log_level_arg <- unwrap_opt (args_res ![ "log_level" ]) "Log level argument is required." ;;
@@ -194,7 +191,7 @@ Definition cvm_front_end : unit :=
     _ <- debug_log "Parsing ASP binary argument." ;;
     (* Getting the ASP binary argument *)
     asp_bin_arg <- unwrap_opt (args_res ![ "asp_bin" ]) "ASP binary argument is required." ;;
-    asp_bin_val <- unwrap_opt (arg_value asp_bin_arg) "ASP binary argument value was not found." ;;
+    asp_bin_val <- unwrap_opt (arg_value asp_bin_arg) "ASP binary argument is required. Please provide --asp_bin." ;;
     _ <- debug_log ("ASP binary value: " ++ asp_bin_val) ;;
     (* Parse the manifest *)
     let am_manager_conf := (mkAM_Man_Conf manifest_val asp_bin_val) in
