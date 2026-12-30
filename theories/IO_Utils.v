@@ -31,10 +31,17 @@ Definition make_JSON_FS_Location_Request (dir : FS_Location) (aspid : FS_Locatio
 Definition par_subprocess_request (cfg:CVM_Config) (p:Plc) (e:Evidence) (t:Term) : string :=
   to_string (to_JSON (mkPRReq (session_config_decompiler (cc_session cfg)) p e t)).
 
+(* The command line that starts a child CVM configured as this one, reading
+   its request on stdin. *)
+Definition child_cvm_args (conf : AM_Manager_Config) : list string :=
+  ["--log_level"; to_string (am_manager_log_level conf);
+   "--manifest"; to_string (am_manager_manifest conf);
+   "--asp_bin"; am_manager_asp_bin conf; "--stdin"].
+
 (* Starts the branch and returns the handle to collect it with. *)
 Definition start_par_subprocess (p:Plc) (e:Evidence) (t:Term) : CVM nat :=
   cfg <- CVM_ask ;;cvm
-  match spawn_cvm_process (cc_child_args cfg) (par_subprocess_request cfg p e t) with
+  match spawn_cvm_process (child_cvm_args (cc_am_conf cfg)) (par_subprocess_request cfg p e t) with
   | res h => CVM_ret h
   | err s => CVM_fail (dispatch_error (Runtime s))
   end.

@@ -87,42 +87,6 @@ Definition request_file_arg_spec : arg_spec := {|
   arg_default := None
 |}.
 
-(*
-Inductive LogLevel : Type :=
-| Debug
-| Info
-| Warning
-| Error
-| Critical.
-*)
-Local Instance Stringifiable_LogLevel : Stringifiable LogLevel := {
-  to_string l := 
-    match l with
-    | Debug => "Debug"
-    | Info => "Info"
-    | Warning => "Warning"
-    | Error => "Error"
-    | Critical => "Critical"
-    end;
-  from_string s :=
-    match s with
-    | "Debug" => res Debug
-    | "Info" => res Info
-    | "Warning" => res Warning
-    | "Error" => res Error
-    | "Critical" => res Critical
-    | _ => err ("Invalid LogLevel string: '" ++ s ++ "', valid values are [ 'Debug', 'Info', 'Warning', 'Error', 'Critical' ].")
-    end;
-  canonical_stringification s := 
-      match s with 
-      | Debug => eq_refl
-      | Info => eq_refl
-      | Warning => eq_refl
-      | Error => eq_refl
-      | Critical => eq_refl
-      end
-}.
-
 Definition log_level_arg_spec : arg_spec := {|
   arg_name := "log_level";
   arg_kind := ArgOption;
@@ -185,7 +149,7 @@ Definition cvm_front_end : unit :=
     asp_bin_val <- unwrap_opt (arg_value asp_bin_arg) "ASP binary argument value was not found." ;;
     _ <- debug_log ("ASP binary value: " ++ asp_bin_val) ;;
     (* Parse the manifest *)
-    let am_manager_conf := (mkAM_Man_Conf manifest_val asp_bin_val) in
+    let am_manager_conf := (mkAM_Man_Conf manifest_val asp_bin_val log_level) in
     (* Getting the request argument *)
     _ <- debug_log "Parsing request arguments." ;;
     request_arg <- unwrap_opt (args_res ![ "req" ]) "Request argument is required." ;;
@@ -214,12 +178,8 @@ Definition cvm_front_end : unit :=
       | false, false, false => err "Request argument is required. Please provide one of --req, --req_file or --stdin."
       | _, _, _ => err "More than one of req, req_file and stdin was provided. Please provide only one."
       end ;;
-    (* A child CVM for a bpar branch gets this CVM's configuration and reads its request on stdin *)
-    let child_args :=
-      ["--log_level"; log_level_val; "--manifest"; to_string manifest_val;
-       "--asp_bin"; asp_bin_val; "--stdin"] in
     (* Actually process the request *)
-    handle_AM_request am_manager_conf child_args request_str
+    handle_AM_request am_manager_conf request_str
   ) in
   match runtime with
   | res resp_str => TextIO.printLn resp_str

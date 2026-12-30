@@ -7,6 +7,7 @@ Author:  Adam Petz, ampetz@ku.edu
 *)
 From RocqCandy Require Import All.
 From CoplandSpec Require Export Term_Defs Attestation_Session.
+From CVM Require Import AM_Manager.
 
 (** CVM monad state structure.
 
@@ -45,11 +46,11 @@ Definition CVM_Error_to_string (e : CVM_Error) : string :=
   end.
 Opaque CVM_Error_to_string.
 
-(* Read-only configuration of a CVM run: the session, and the command-line
-   arguments for a child CVM spawned for a bpar branch. *)
+(* Read-only configuration of a CVM run: the session, and the configuration
+   this CVM was started with, from which a bpar child is started the same way. *)
 Record CVM_Config : Type := mk_cvm_cfg {
   cc_session : Session_Config ;
-  cc_child_args : list string ;
+  cc_am_conf : AM_Manager_Config ;
 }.
 
 Definition CVM A : Type :=

@@ -38,7 +38,7 @@ Definition generate_ASP_dispatcher `{HID : DecEq ID_Type} (am : Manifest) (al : 
   (generate_ASP_dispatcher' am al aspBin). 
 
 Definition session_config_compiler (conf : AM_Manager_Config) (ats : Attestation_Session) : Session_Config :=
-let '(mkAM_Man_Conf man aspBin) := conf in
+let '(mkAM_Man_Conf man aspBin _) := conf in
 {|
   session_plc := (Session_Plc ats) ;
   session_context := (ats_context ats) ;
