@@ -30,15 +30,13 @@ Local Open Scope string_scope.
 (*
 Here is the usage we are aiming for:
 
-cvm [--manifest <manifest_json_value> | --manifest_file <manifest_file_path>.json] --asp_bin <asp_bin_file_location> [--req <req_json_value> | --req_file <req_file_path>.json]
-cvm --stdin
+cvm [--manifest <manifest_json_value> | --manifest_file <manifest_file_path>.json] --asp_bin <asp_bin_file_location> [--req <req_json_value> | --req_file <req_file_path>.json | --stdin]
 
-Where the manifest can be provided either as a JSON string or as a file path, and the request can also be provided either as a JSON string or as a file path.
+Where the manifest can be provided either as a JSON string or as a file path, and the request can be provided as a JSON string, as a file path, or on standard input.
 
-With the --stdin flag the CVM instead reads one JSON CVM_Subprocess_Request
-(its configuration and the ProtocolRunRequest) from standard input. A parent
-CVM spawns a child this way for each bpar branch. Without the flag stdin is
-never read, so an interactive invocation cannot block on the terminal.
+A parent CVM starts a child for each bpar branch with --stdin. Without the
+flag stdin is never read, so an interactive invocation cannot block on the
+terminal.
 *)
 
 Definition manifest_arg_spec : arg_spec := {|
@@ -57,11 +55,10 @@ Definition manifest_file_arg_spec : arg_spec := {|
   arg_default := None
 |}.
 
-(* Not required by the spec: a --stdin run takes it from the bundle. *)
 Definition asp_bin_arg_spec : arg_spec := {|
   arg_name := "asp_bin";
   arg_kind := ArgOption;
-  arg_required := false;
+  arg_required := true;
   arg_help := "The ASP binary file location.";
   arg_default := None
 |}.
@@ -78,7 +75,7 @@ Definition stdin_arg_spec : arg_spec := {|
   arg_name := "stdin";
   arg_kind := ArgFlag;
   arg_required := false;
-  arg_help := "Read one CVM_Subprocess_Request (configuration and request) from standard input instead of the other arguments.";
+  arg_help := "Read the request for the CVM to execute from standard input.";
   arg_default := None
 |}.
 
@@ -154,12 +151,6 @@ Definition cvm_front_end : unit :=
      asp_bin_arg_spec; request_arg_spec; request_file_arg_spec] in
   let runtime : Result string string := (
     args_res <- gather_args_stub comname comargs args_spec ;;
-    stdin_arg <- unwrap_opt (args_res ![ "stdin" ]) "Stdin argument was not parsed." ;;
-    if arg_found stdin_arg then
-      js <- from_string (read_all_stdin tt) ;;
-      '(mkSubprocReq conf req) <- from_JSON js ;;
-      run_protocol conf req
-    else
     (* let _ := log Debug Debug (to_string args_res) in *)
     (* First get the logging level *)
     log_level_arg <- unwrap_opt (args_res ![ "log_level" ]) "Log level argument is required." ;;
@@ -191,7 +182,7 @@ Definition cvm_front_end : unit :=
     _ <- debug_log "Parsing ASP binary argument." ;;
     (* Getting the ASP binary argument *)
     asp_bin_arg <- unwrap_opt (args_res ![ "asp_bin" ]) "ASP binary argument is required." ;;
-    asp_bin_val <- unwrap_opt (arg_value asp_bin_arg) "ASP binary argument is required. Please provide --asp_bin." ;;
+    asp_bin_val <- unwrap_opt (arg_value asp_bin_arg) "ASP binary argument value was not found." ;;
     _ <- debug_log ("ASP binary value: " ++ asp_bin_val) ;;
     (* Parse the manifest *)
     let am_manager_conf := (mkAM_Man_Conf manifest_val asp_bin_val) in
@@ -199,16 +190,16 @@ Definition cvm_front_end : unit :=
     _ <- debug_log "Parsing request arguments." ;;
     request_arg <- unwrap_opt (args_res ![ "req" ]) "Request argument is required." ;;
     request_file_arg <- unwrap_opt (args_res ![ "req_file" ]) "Request file argument is required." ;;
+    stdin_arg <- unwrap_opt (args_res ![ "stdin" ]) "Stdin argument is required." ;;
     request_str <-
-      match arg_found request_arg, arg_found request_file_arg with
-      | true, true => err "Both req and req_file arguments were provided. Please provide only one."
-      | true, false =>
+      match arg_found request_arg, arg_found request_file_arg, arg_found stdin_arg with
+      | true, false, false =>
         _ <- debug_log "Using request argument value." ;;
         (* If req is provided, use it directly *)
         arg_val <- unwrap_opt (arg_value request_arg) "Request argument value was not found." ;;
         _ <- debug_log ("Request argument value: " ++ arg_val) ;;
         res arg_val
-      | false, true =>
+      | false, true, false =>
         _ <- debug_log "Using request file argument value." ;;
         (* If req_file is provided, read the file content *)
         arg_val <- unwrap_opt (arg_value request_file_arg) "Request file argument value was not found." ;;
@@ -217,10 +208,18 @@ Definition cvm_front_end : unit :=
         let str_val := TextIO.readFile arg_val in
         _ <- debug_log ("Request file content: " ++ str_val) ;;
         res str_val
-      | false, false => err "Request argument is required. Please provide either --req or --req_file."
+      | false, false, true =>
+        _ <- debug_log "Reading the request from standard input." ;;
+        res (read_all_stdin tt)
+      | false, false, false => err "Request argument is required. Please provide one of --req, --req_file or --stdin."
+      | _, _, _ => err "More than one of req, req_file and stdin was provided. Please provide only one."
       end ;;
+    (* A child CVM for a bpar branch gets this CVM's configuration and reads its request on stdin *)
+    let child_args :=
+      ["--log_level"; log_level_val; "--manifest"; to_string manifest_val;
+       "--asp_bin"; asp_bin_val; "--stdin"] in
     (* Actually process the request *)
-    handle_AM_request am_manager_conf request_str
+    handle_AM_request am_manager_conf child_args request_str
   ) in
   match runtime with
   | res resp_str => TextIO.printLn resp_str

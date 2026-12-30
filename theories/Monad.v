@@ -425,25 +425,67 @@ Hint Unfold doRemote : cvm.
 (* Primitive monadic parallel CVM thread primitives 
    (some rely on Admitted IO Stubs). *)
 
-Definition start_par_thread (e:Evidence) (t: Term) : CVM nat :=
+(* Returns the branch's location and the handle to collect it with. *)
+Definition start_par_thread (e:Evidence) (t: Term) : CVM (Loc * nat) :=
   p <- get_pl ;;cvm
   i <- inc_id ;;cvm
   (* The loc always = the event id for the thread_start event *)
-  do_start_par_thread i p e t ;;cvm
+  h <- do_start_par_thread p e t ;;cvm
   add_trace [cvm_thread_start i i p (get_et e) t] ;;cvm
-  CVM_ret i.
+  CVM_ret (i, h).
 Hint Unfold start_par_thread : cvm.
 
-Definition do_wait_par_thread (loc:Loc) (p:Plc) (e:Evidence) (t: Term) : CVM Evidence :=
-  match (collect_par_subprocess loc p e t) with
-  | res e' => CVM_ret e'
+Definition errStr_par_evidence_size : string :=
+  "Parallel branch returned the wrong number of raw evidence values for its term".
+Definition errStr_par_evidence_type : string :=
+  "Parallel branch claims an evidence type other than the one its term produces".
+
+(* The type of a branch's evidence is computed here from its term; the child supplies only raw values. *)
+Definition check_par_evidence (G : GlobalContext) (p:Plc) (e:Evidence) (t:Term)
+    (ev : Evidence) : Result Evidence CVM_Error :=
+  match eval G p (get_et e) t with
+  | err msg => err (dispatch_error (Runtime msg))
+  | res et' =>
+    match et_size G et' with
+    | err msg => err (dispatch_error (Runtime msg))
+    | res n =>
+      let '(evc bits et_claimed) := ev in
+      if Nat.eqb (List.length bits) n
+      then
+        if dec_eq et_claimed et'
+        then res (evc bits et')
+        else err (dispatch_error (Runtime errStr_par_evidence_type))
+      else err (dispatch_error (Runtime errStr_par_evidence_size))
+    end
+  end.
+
+Lemma check_par_evidence_spec : forall G p e t ev e',
+  check_par_evidence G p e t ev = res e' ->
+  eval G p (get_et e) t = res (get_et e') /\
+  wf_Evidence G e'.
+Proof.
+  unfold check_par_evidence; intros; ff;
+  econstructor > [ | eassumption ];
+  eapply PeanoNat.Nat.eqb_eq; eassumption.
+Qed.
+
+Global Opaque check_par_evidence.
+
+Definition do_wait_par_thread (handle:nat) (p:Plc) (e:Evidence) (t: Term) : CVM Evidence :=
+  sc <- get_config ;;cvm
+  match (collect_par_subprocess handle) with
+  | res ev =>
+    match check_par_evidence (session_context sc) p e t ev with
+    | res e' => CVM_ret e'
+    | err s => CVM_fail s
+    end
   | err s => CVM_fail s
   end.
 Hint Unfold do_wait_par_thread : cvm.
 
-Definition wait_par_thread (loc:Loc) (e:Evidence) (t: Term) : CVM Evidence :=
+Definition wait_par_thread (loc:Loc) (handle:nat) (e:Evidence) (t: Term) : CVM Evidence :=
   p <- get_pl ;;cvm
-  e' <- do_wait_par_thread loc p e t ;;cvm
+  e' <- do_wait_par_thread handle p e t ;;cvm
   i <- get_evid ;;cvm
   sc <- get_config ;;cvm
   rem_evs <- match events_fix (session_context sc) p (get_et e) t i with

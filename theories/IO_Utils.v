@@ -27,20 +27,20 @@ Definition make_JSON_FS_Location_Request (dir : FS_Location) (aspid : FS_Locatio
   resstr <- make_fs_request (fs_location_join dir aspid) (to_string js) ;;
   from_string resstr.
 
-Definition start_par_subprocess (loc:Loc) (p:Plc) (e:Evidence) (t:Term) : CVM unit :=
+(* The request a child CVM is given for the branch [t] on [e] at [p]. *)
+Definition par_subprocess_request (cfg:CVM_Config) (p:Plc) (e:Evidence) (t:Term) : string :=
+  to_string (to_JSON (mkPRReq (session_config_decompiler (cc_session cfg)) p e t)).
+
+(* Starts the branch and returns the handle to collect it with. *)
+Definition start_par_subprocess (p:Plc) (e:Evidence) (t:Term) : CVM nat :=
   cfg <- CVM_ask ;;cvm
-  let req := mkSubprocReq (cc_am_conf cfg)
-               (mkPRReq (session_config_decompiler (cc_session cfg)) p e t) in
-  match spawn_cvm_process loc (to_string (to_JSON req)) with
-  | res _ => CVM_ret tt
+  match spawn_cvm_process (cc_child_args cfg) (par_subprocess_request cfg p e t) with
+  | res h => CVM_ret h
   | err s => CVM_fail (dispatch_error (Runtime s))
   end.
 
-(* [p], [e] and [t] name the branch started at [loc]; Cvm_Axioms ties the
-   collected evidence to running it. *)
-Definition collect_par_subprocess (loc:Loc) (p:Plc) (e:Evidence) (t:Term)
-    : Result Evidence CVM_Error :=
-  match (s <- collect_cvm_process loc ;;
+Definition collect_par_subprocess (handle:nat) : Result Evidence CVM_Error :=
+  match (s <- collect_cvm_process handle ;;
          js <- from_string s ;;
          resp <- from_JSON js ;;
          res (prresp_Evidence resp)) with
@@ -48,6 +48,8 @@ Definition collect_par_subprocess (loc:Loc) (p:Plc) (e:Evidence) (t:Term)
   | err s => err (dispatch_error (Runtime s))
   end.
 
-Definition do_start_par_thread (loc:Loc) (p:Plc) (e:Evidence) (t: Term) : CVM unit :=
-  start_par_subprocess loc p e t.
+Global Opaque par_subprocess_request.
+
+Definition do_start_par_thread (p:Plc) (e:Evidence) (t: Term) : CVM nat :=
+  start_par_subprocess p e t.
 Hint Unfold do_start_par_thread : cvm.

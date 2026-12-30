@@ -21,10 +21,12 @@ Definition make_fs_request (path : FS_Location) (str : string) : Result string s
 
 Definition aspid_to_fs_location (aspid : ASP_ID) : FS_Location. Admitted.
 
-(* The two halves of a bpar branch at [loc]. The parent spawns a child CVM
-   and hands it [bundle], a serialised CVM_Subprocess_Request, on stdin;
-   collect waits for that child and returns its stdout, a serialised
-   ProtocolRunResponse. *)
-Definition spawn_cvm_process (loc : Loc) (bundle : string) : Result unit string. Admitted.
+(* The two halves of a bpar branch. The parent spawns a child CVM with
+   command-line arguments [args] and writes [input], a serialised
+   ProtocolRunRequest, to its stdin; the result is a handle for that child.
+   Collect waits for the child behind [handle] and returns its stdout, a
+   serialised ProtocolRunResponse. *)
+Definition spawn_cvm_process (args : list string) (input : string)
+    : Result nat string. Admitted.
 
-Definition collect_cvm_process (loc : Loc) : Result string string. Admitted.
+Definition collect_cvm_process (handle : nat) : Result string string. Admitted.

@@ -66,21 +66,20 @@ structure IO_Axioms = struct
    (* failwith "AXIOM TO BE REALIZED (CVM.IO_Axioms.aspid_to_fs_location)" *)
 
  (** val spawn_cvm_process :
-     Term_Defs_Core.coq_Loc -> string -> (unit, string) ResultMonad.coq_Result **)
+     string list -> string -> (int, string) ResultMonad.coq_Result **)
 
-  val spawn_cvm_process : (Term_Defs_Core.coq_Loc -> string ->
-                          (unit, string) ResultMonad.coq_Result) =
-    (fn loc => fn bundle =>
-      (SysFFI.c_spawn_par_process loc bundle; ResultMonad.Coq_res ())
+  val spawn_cvm_process : (string list -> string ->
+                          (int, string) ResultMonad.coq_Result) =
+    (fn args => fn input =>
+      ResultMonad.Coq_res (SysFFI.c_spawn_par_process args input)
       handle SysFFI.Exception e => ResultMonad.Coq_err e)
 
  (** val collect_cvm_process :
-     Term_Defs_Core.coq_Loc -> (string, string) ResultMonad.coq_Result **)
+     int -> (string, string) ResultMonad.coq_Result **)
 
-  val collect_cvm_process : (Term_Defs_Core.coq_Loc ->
-                            (string, string) ResultMonad.coq_Result) =
-    (fn loc =>
-      ResultMonad.Coq_res (SysFFI.c_collect_par_process loc)
+  val collect_cvm_process : (int -> (string, string) ResultMonad.coq_Result) =
+    (fn h =>
+      ResultMonad.Coq_res (SysFFI.c_collect_par_process h)
       handle SysFFI.Exception e => ResultMonad.Coq_err e)
 
 end

@@ -17,7 +17,6 @@
 From RocqCandy Require Import All.
 From CoplandSpec Require Import Term_Defs Event_System Attestation_Session.
 From CVM Require Import Impl St Monad Cvm_Axioms.
-Require Import Cvm_Axioms.
 Local Open Scope list_scope.
 
 Lemma peel_n_rawev_result_spec : forall n ls ls1 ls2,
@@ -302,9 +301,6 @@ Proof.
     end)).
   - ff; try (
     repeat (match! goal with
-    | [ h : collect_par_subprocess _ _ _ _ = ?_res |- _ ] =>
-      try (unfold do_start_par_thread in *);
-      eapply collect_par_subprocess_axiom in $h; ff
     | [ h1 : build_cvm _ ?_t _ _ = _,
         h2 : build_cvm _ ?_t _ _ = _,
         ih : context[build_cvm _ ?_t _ _ = _ -> _] |- _ ] =>
@@ -321,9 +317,12 @@ Proof.
       try (eapply events_fix_errs_deterministic in $h1; try (eapply $h2); ff; try eauto; fail)
     end); fail);
       try (unfold do_start_par_thread in *);
-  repeat ((unfold start_par_subprocess in *);
-    try (rewrite spawn_cvm_process_loc_irrel with (l2 := 0) in *);
-    ff; cvm_monad_unfold; ff).
+  repeat ((unfold start_par_subprocess in *); ff; cvm_monad_unfold; ff).
+  match! goal with
+  | [ h1 : build_cvm _ t1 _ _ = _, h2 : build_cvm _ t1 _ _ = _ |- _ ] =>
+    let h2v := Control.hyp h2 in
+    eapply IHt1 in $h1 > [ | eapply $h2v ]; ff
+  end.
 Qed.
 
 Lemma invoke_APPR'_spans : forall G' et r e' sc c i st eo,
@@ -753,7 +752,7 @@ Proof.
     find_eapply_lem_hyp IHt1; ff;
     find_eapply_lem_hyp IHt2; ff.
   - ff with u, a; cvm_monad_unfold; ff;
-    find_eapply_lem_hyp collect_par_subprocess_axiom; eauto; ff with u, a;
+    find_eapply_lem_hyp check_par_evidence_spec; ff with u, a;
     try (unfold mt_evc in *; ff);
     destruct e;
     find_eapply_lem_hyp IHt1; ff;
@@ -1011,17 +1010,13 @@ Proof.
   - ff; simpl in *;
     try (unfold do_start_par_thread in *);
   repeat ((unfold start_par_subprocess in *); ff; cvm_monad_unfold; ff).
-    find_eapply_lem_hyp collect_par_subprocess_axiom; ff.
+    find_eapply_lem_hyp check_par_evidence_spec; ff.
     match! goal with
     | [ h : build_cvm _ t1 _ _ = _ |- _ ] =>
       eapply IHt1 in $h > [ | eapply wf_Evidence_proc_left; ff ]
     end.
     destruct e;
     ff; eauto with wf_Evidence.
-
-    eapply IHt2 in Hex;
-    ff; eauto with wf_Evidence.
-    eapply wf_Evidence_mt_evc.
 Qed.
 
 Theorem invoke_APPR_respects_events : forall G et r eo st sc st' e' i m evs,
@@ -1204,10 +1199,7 @@ Proof.
     eapply events_range; eauto; ff with a).
   - destruct e; Control.enter (fun () =>
     ff with a; invc H0; ff with a;
-    (* Unfold start_par_subprocess so ff splits on the spawn result,
-       keeping collect_par_subprocess_axiom (for collect_par_subprocess / t2)
-       out of the loop so only one build_cvm hypothesis exists when we
-       apply IHt1.  We then find that hypothesis dynamically via match!. *)
+    (* Unfold start_par_subprocess so ff splits on the spawn result. *)
     cvm_monad_unfold;
     repeat (
       try (unfold start_par_subprocess in *);
@@ -1215,14 +1207,12 @@ Proof.
       try (unfold do_start_par_thread in *);
       simpl in *; repeat find_rewrite;
       repeat (find_injection; ff));
-    (* At this point the only build_cvm hyp is the t1 one — find it. *)
+    (* The only build_cvm hyp is the t1 one. *)
     match! goal with
     | [ h : build_cvm _ _ _ _ = (res _, _) |- _ ] =>
       eapply IHt1 in $h as ?; eauto; ff; try lia;
       eapply cvm_spans in $h as ?; eauto; ff
     end;
-    (* Now bring in the t2 result via collect_par_subprocess_axiom. *)
-    try (find_eapply_lem_hyp collect_par_subprocess_axiom);
     try (repeat find_rewrite; simpl in *;
       eapply events_range; eauto; ff; fail);
     repeat find_rewrite; try lia;
@@ -1231,8 +1221,11 @@ Proof.
     assert (st_evid st + 2 + List.length evs1 = st_evid st + 1 + 1 + List.length evs1) by lia;
     ff;
     erewrite events_events_fix_eq in *; ff;
-    assert (n = List.length evs2) by (
-      repeat (find_eapply_lem_hyp events_fix_range); eauto; ff);
+    match! goal with
+    | [ _ : events_size _ _ _ t2 = res ?n |- _ ] =>
+      assert ($n = List.length evs2) by (
+        repeat (find_eapply_lem_hyp events_fix_range); eauto; ff)
+    end;
     ff).
 Qed.
 
