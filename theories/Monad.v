@@ -17,10 +17,6 @@ Definition get_config : CVM Session_Config :=
   CVM_ask_session.
 Hint Unfold get_config : cvm.
 
-Definition get_cvm_config : CVM CVM_Config :=
-  CVM_ask.
-Hint Unfold get_cvm_config : cvm.
-
 Definition get_trace : CVM (list Ev) :=
   st <- get_st ;;cvm
   CVM_ret (st_trace st).
