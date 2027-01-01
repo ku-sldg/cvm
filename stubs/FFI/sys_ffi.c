@@ -58,6 +58,66 @@ static void safe_close(int fd)
 }
 
 /**
+ * Reads a child's stdout to EOF, waits for the child, and writes the buffered
+ * reply for its output to 'a'. Closes stdout_fd and reaps pid on every path.
+ * A child that exits non-zero or is killed by a signal is FILE_CLOSE_ERROR.
+ */
+static void collect_child_output(const char *who, int stdout_fd, pid_t pid, char *a, const long alen)
+{
+  (void)who; // Only used in debug builds
+  FILE *child_stdout = fdopen(stdout_fd, "r");
+  if (child_stdout == NULL)
+  {
+    DEBUG_PRINTF("%s: fdopen failed on child stdout: %s\n", who, strerror(errno));
+    safe_close(stdout_fd);
+    waitpid(pid, NULL, 0);
+    a[0] = FILE_READ_ERROR;
+    return;
+  }
+
+  char *buffer = NULL;
+  size_t output_length = 0;
+  uint8_t out_code = read_until_eof(child_stdout, 4096, &buffer, &output_length);
+  DEBUG_PRINTF("%s: Read %zu bytes from child stdout\n", who, output_length);
+
+  // fclose also closes the underlying fd
+  fclose(child_stdout);
+
+  int status = 0;
+  pid_t wp;
+  do
+  {
+    wp = waitpid(pid, &status, 0);
+  } while (wp < 0 && errno == EINTR);
+
+  if (wp < 0)
+  {
+    DEBUG_PRINTF("%s: waitpid failed: %s\n", who, strerror(errno));
+    free(buffer);
+    a[0] = FILE_READ_ERROR;
+    return;
+  }
+
+  if ((WIFEXITED(status) && WEXITSTATUS(status) != 0) || WIFSIGNALED(status))
+  {
+    DEBUG_PRINTF("%s: Child failed with wait status %d\n", who, status);
+    free(buffer);
+    a[0] = FILE_CLOSE_ERROR;
+    return;
+  }
+
+  if (out_code != SUCCESS)
+  {
+    DEBUG_PRINTF("%s: Error reading child output: %d\n", who, out_code);
+    free(buffer);
+    a[0] = (char)out_code;
+    return;
+  }
+
+  publish_buffer(buffer, output_length, a, alen);
+}
+
+/**
  * FFI function to spawn a process, send input on its stdin, close the write
  * end of the pipe (allowing the process to finish reading), and then read
  * the process's stdout output.
@@ -256,73 +316,8 @@ void ffiexec_process_io(const char *commandIn, const long clen, char *a, const l
   // Close write end → sends EOF to the child's stdin
   safe_close(stdin_pipe[1]);
 
-  // ---------- Read child's stdout ----------
-  FILE *child_stdout = fdopen(stdout_pipe[0], "r");
-  if (child_stdout == NULL)
-  {
-    DEBUG_PRINTF("ffiexec_process_io: fdopen failed on child stdout: %s\n", strerror(errno));
-    safe_close(stdout_pipe[0]);
-    waitpid(pid, NULL, 0);
-    a[RESPONSE_CODE_START] = FILE_READ_ERROR;
-    return;
-  }
-
-  char *buffer = NULL;
-  size_t output_length = 0;
-  uint8_t out_code = read_until_eof(child_stdout, 4096, &buffer, &output_length);
-  DEBUG_PRINTF("ffiexec_process_io: Read %zu bytes from child stdout\n", output_length);
-
-  // fclose also closes the underlying fd (stdout_pipe[0])
-  fclose(child_stdout);
-
-  // ---------- Wait for child to exit ----------
-  int status = 0;
-  pid_t wp;
-  do
-  {
-    wp = waitpid(pid, &status, 0);
-  } while (wp < 0 && errno == EINTR);
-
-  if (wp < 0)
-  {
-    DEBUG_PRINTF("ffiexec_process_io: waitpid failed: %s\n", strerror(errno));
-    if (buffer != NULL)
-      free(buffer);
-    a[RESPONSE_CODE_START] = FILE_READ_ERROR;
-    return;
-  }
-
-  // Check child exit status
-  if (WIFEXITED(status) && WEXITSTATUS(status) != 0)
-  {
-    DEBUG_PRINTF("ffiexec_process_io: Child exited with code %d\n", WEXITSTATUS(status));
-    if (buffer != NULL)
-      free(buffer);
-    a[RESPONSE_CODE_START] = FILE_CLOSE_ERROR;
-    return;
-  }
-  else if (WIFSIGNALED(status))
-  {
-    DEBUG_PRINTF("ffiexec_process_io: Child killed by signal %d\n", WTERMSIG(status));
-    if (buffer != NULL)
-      free(buffer);
-    a[RESPONSE_CODE_START] = FILE_CLOSE_ERROR;
-    return;
-  }
-
-  // ---------- Handle read errors ----------
-  if (out_code != SUCCESS)
-  {
-    DEBUG_PRINTF("ffiexec_process_io: Error reading child output: %d\n", out_code);
-    if (buffer != NULL)
-      free(buffer);
-    a[RESPONSE_CODE_START] = out_code;
-    return;
-  }
-
-  // ---------- Store output in buffer manager and write response header ----------
-  publish_buffer(buffer, output_length, a, alen);
-  DEBUG_PRINTF("ffiexec_process_io: Stored %zu bytes\n", output_length);
+  // ---------- Read child's stdout, wait for it, and reply ----------
+  collect_child_output("ffiexec_process_io", stdout_pipe[0], pid, a, alen);
 }
 
 /* ── Parallel branches ─────────────────────────────────────────────────────
@@ -523,50 +518,5 @@ void fficollect_par_process(const char *commandIn, const long clen, char *a, con
   }
   DEBUG_PRINTF("fficollect_par_process: handle=%d fd=%d pid=%d\n", handle, pipe_read_fd, pid);
 
-  FILE *child_stdout = fdopen(pipe_read_fd, "r");
-  if (child_stdout == NULL)
-  {
-    DEBUG_PRINTF("fficollect_par_process: fdopen failed: %s\n", strerror(errno));
-    a[RESPONSE_CODE_START] = FILE_READ_ERROR;
-    return;
-  }
-
-  char  *buffer        = NULL;
-  size_t output_length = 0;
-  uint8_t out_code = read_until_eof(child_stdout, 4096, &buffer, &output_length);
-  fclose(child_stdout); /* also closes pipe_read_fd */
-
-  int status = 0;
-  pid_t wp;
-  do { wp = waitpid(pid, &status, 0); } while (wp < 0 && errno == EINTR);
-
-  if (wp < 0)
-  {
-    if (buffer) free(buffer);
-    a[RESPONSE_CODE_START] = FILE_READ_ERROR;
-    return;
-  }
-  if (WIFEXITED(status) && WEXITSTATUS(status) != 0)
-  {
-    DEBUG_PRINTF("fficollect_par_process: child exited with code %d\n", WEXITSTATUS(status));
-    if (buffer) free(buffer);
-    a[RESPONSE_CODE_START] = FILE_CLOSE_ERROR;
-    return;
-  }
-  if (WIFSIGNALED(status))
-  {
-    DEBUG_PRINTF("fficollect_par_process: child killed by signal %d\n", WTERMSIG(status));
-    if (buffer) free(buffer);
-    a[RESPONSE_CODE_START] = FILE_CLOSE_ERROR;
-    return;
-  }
-
-  if (out_code != SUCCESS)
-  {
-    if (buffer) free(buffer);
-    a[RESPONSE_CODE_START] = out_code;
-    return;
-  }
-  publish_buffer(buffer, output_length, a, alen);
-  DEBUG_PRINTF("fficollect_par_process: collected %zu bytes from pid=%d\n", output_length, pid);
+  collect_child_output("fficollect_par_process", pipe_read_fd, pid, a, alen);
 }
