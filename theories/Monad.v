@@ -210,7 +210,9 @@ Fixpoint invoke_APPR' `{DecEq ASP_ID} (r : RawEv) (et : EvidenceT) (out_evt : Ev
   let G := (session_context sc) in
   match et with
   | mt_evt => CVM_ret mt_evc 
-  | nonce_evt n' => invoke_ASP (evc r out_evt) check_nonce_params
+  | nonce_evt n' =>
+    args <- hoist_option ((nonce_args G) ![ n' ]) err_str_nonce_no_args ;;cvm
+    invoke_ASP (evc r out_evt) (check_nonce_params args)
   | asp_evt p' par et' =>
     let '(asp_paramsC asp_id args ) := par in
     appr_asp_id <- get_asp_dual asp_id ;;cvm
@@ -309,6 +311,7 @@ Hint Unfold clearEv : cvm.
 Definition do_prim (e : Evidence) (a: ASP) : CVM Evidence :=
   match a with
   | NULL => nullEv
+  | CPY => CVM_ret e
   | ASPC params => invoke_ASP e params
   | SIG => invoke_ASP e sig_params
   | HSH => invoke_ASP e hsh_params

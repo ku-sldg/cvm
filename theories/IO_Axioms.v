@@ -10,7 +10,7 @@
     and EvidenceT value results support specification of correctness properties 
     for Appraisal.        
  *)
-From CoplandSpec Require Import Term_Defs.
+From CoplandSpec Require Import Term_Defs System_Types.
 From RocqCandy Require Import StateMonad.
 From CVM Require Import St.
 
@@ -23,3 +23,11 @@ Definition aspid_to_fs_location (aspid : ASP_ID) : FS_Location. Admitted.
 
 (** * Stub to simulate EvidenceT collected by a parallel CVM instance *)
 Definition parallel_vm_thread (l:Loc) (p:Plc) (e:Evidence) (t: Term) : Result Evidence CVM_Error.  Admitted.
+
+(** * Provenance digests.  Base64 BS, the asp-libs RawEv convention, so a
+    prov:* slot compares under goldenbytes_appr. *)
+Definition digest_fs_location (path : FS_Location) : Result BS string. Admitted.
+Definition digest_string (s : string) : BS. Admitted.
+(* The running executable, located through the OS; unit keeps the extracted value lazy. *)
+Definition digest_self (u : unit) : Result BS string. Admitted.
+Definition b64_encode_string (s : string) : BS. Admitted.
