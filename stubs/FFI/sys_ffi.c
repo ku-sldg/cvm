@@ -345,9 +345,29 @@ void ffiexec_process_io(const char *commandIn, const long clen, char *a, const l
 struct par_handle { int in_use; int fd; pid_t pid; };
 static struct par_handle par_handles[PAR_MAX];
 
+/* At exit, stops branches that were started and never collected. Reaches
+ * direct children only: not their own children, nor an ASP one is running. */
+static void par_stop_uncollected(void)
+{
+  for (int i = 0; i < PAR_MAX; i++)
+    if (par_handles[i].in_use)
+    {
+      kill(par_handles[i].pid, SIGTERM);
+      while (waitpid(par_handles[i].pid, NULL, 0) < 0 && errno == EINTR)
+        ;
+      par_handles[i].in_use = 0;
+    }
+}
+
 /* Returns the new handle, or -1 if the table is full. */
 static int par_put(int fd, pid_t pid)
 {
+  static int exit_handler_set = 0;
+  if (!exit_handler_set)
+  {
+    atexit(par_stop_uncollected);
+    exit_handler_set = 1;
+  }
   for (int i = 0; i < PAR_MAX; i++)
     if (!par_handles[i].in_use)
     {
