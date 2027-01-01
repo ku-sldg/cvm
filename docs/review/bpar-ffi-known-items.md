@@ -5,9 +5,21 @@ child CVM: the "Parallel branches" section of `stubs/FFI/sys_ffi.c`,
 `c_spawn_par_process` and `c_collect_par_process` in `stubs/FFI/SysFFI.cml`,
 and their callers in `stubs/IO_Axioms.cml`.
 
-A review of that code at commit `5244fcd` produced twelve findings. This file
-records which are fixed by the change it accompanies and which are left, with
-enough context to judge each one. Finding numbers are the review's.
+That code was reviewed at commit `5244fcd`. The review is
+[`bpar-ffi-review.md`](bpar-ffi-review.md) in this directory, unchanged from
+when it was written, and it produced twelve findings. This file records which
+are fixed by the change it accompanies and which are left. Finding numbers
+here are the review's, and each section below summarizes the finding of the
+same number there; the review has the reproduction and a proposed fix for
+each.
+
+Two things to know when reading the review now:
+
+- Its line numbers are for `5244fcd`. The code has since moved: the shared
+  teardown is `collect_child_output`, and the buffer header is written by
+  `set_new_buffer_with_header` in `buffer_manager.c`.
+- It cites an earlier review of the rest of `stubs/FFI` as "the first
+  review". That document is not in this repository.
 
 Context for the severities: `cvm` is a one-shot command. The request supplies
 the Copland term, so whoever submits it chooses how many `bpar` nodes there
@@ -25,11 +37,16 @@ on stdin.
 | 9 | With the handle table full, spawn forked the child anyway, then waited for it to run its whole branch before reporting the error | The table is checked before the fork. On spawn's error paths a running child is stopped before it is reaped. |
 | 12 | `waitpid` not retried on `EINTR`; spawn's comment said it returns at once; status 0xe6 undocumented | All three. |
 
-Each of 1, 4, 6 and 9 was reproduced with the built binary before the fix and
-shown gone after it. Runs that succeed give byte-identical output before and
+The first nit of the review's finding 12 (a failed `fdopen` leaked the pipe
+and the child) was already fixed on the `bpar` branch before this change.
+
+Each of 1, 4, 6 and 9 was reproduced again with the built binary before the
+fix, following the review, and shown gone after it. Runs that succeed give byte-identical output before and
 after.
 
 ## Known, not fixed
+
+Severities are the review's.
 
 ### 2. No limit on the child CVMs one request can start (Medium)
 
@@ -137,6 +154,8 @@ finding 5. Worth deciding once for both functions.
   close-on-exec.
 
 ## What held up
+
+From the review's section of the same name:
 
 - Argument decoding: 9000 random and malformed payloads to
   `ffispawn_par_process` under AddressSanitizer and UBSan gave no memory
