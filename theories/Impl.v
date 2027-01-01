@@ -44,8 +44,8 @@ Fixpoint build_cvm (e : Evidence) (t: Term) : CVM Evidence :=
     split_ev ;;cvm
     (* We will make the LOC = event_id for start of thread *)
     (* start a parallel thread working on the evidence split for t2 *)
-    loc <- start_par_thread e t2 ;;cvm
+    '(loc, handle) <- start_par_thread e t2 ;;cvm
     e1r <- build_cvm (proc_ev_path_left_ev ep e) t1 ;;cvm
-    e2r <- wait_par_thread loc (proc_ev_path_right_ev ep e) t2 ;;cvm
+    e2r <- wait_par_thread loc handle (proc_ev_path_right_ev ep e) t2 ;;cvm
     join_seq e1r e2r
   end.

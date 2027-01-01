@@ -6,6 +6,8 @@ structure SysFFI = struct
   local 
       fun ffi_system x y = #(system) x y
       fun ffi_exec_process_io x y = #(exec_process_io) x y
+      fun ffi_spawn_par_process x y = #(spawn_par_process) x y
+      fun ffi_collect_par_process x y = #(collect_par_process) x y
   in
     (**
      * c_exec_process_io: Spawn a process and communicate via stdin/stdout.
@@ -34,6 +36,45 @@ structure SysFFI = struct
       end
       handle Exception e => raise (Exception e)
            | _ => raise (Exception "Unknown Error thrown from c_exec_process_io, likely check that the word8 array is right length that is expected and not accessing something outside of its bounds")
+
+    (**
+     * c_spawn_par_process: fork a child CVM for a bpar branch with
+     * command-line arguments args and hand it input on stdin; returns at
+     * once with a handle. The child's stdout pipe and pid stay on the C side
+     * until c_collect_par_process is given that handle.
+     *
+     * Payload: [ NArgs : 4 bytes (big-endian) ;
+     *            ( ArgLen : 4 bytes ; Arg : ArgLen bytes ) * NArgs ;
+     *            Input : remaining bytes ]
+     * Reply:   [ SuccessCode : 1 byte ; Handle : 4 bytes (big-endian) ]
+     *)
+    fun c_spawn_par_process (args : string list) (input : string) =
+      let fun enc s =
+            let val bs = BString.fromString s
+            in BString.concat (BString.int_to_qword (BString.length bs)) bs end
+          fun body l = case l of
+              [] => BString.fromString input
+            | x :: xs => BString.concat (enc x) (body xs)
+          val payload = BString.concat (BString.int_to_qword (List.length args)) (body args)
+          val reply   = FFI.call ffi_spawn_par_process 5 payload
+          val status  = BString.hd reply
+      in
+        if status <> FFI.success
+        then raise (Exception ("c_spawn_par_process failed with status: "
+                               ^ Int.toString (Word8.toInt status)))
+        else BString.qword_to_int (BString.substring reply 1 4)
+      end
+      handle Exception e => raise (Exception e)
+           | _ => raise (Exception "Unknown Error thrown from c_spawn_par_process")
+
+    (**
+     * c_collect_par_process: wait for the child behind handle h and return its stdout.
+     *)
+    fun c_collect_par_process (h : int) =
+      BString.toString (FFI.buffered_call ffi_collect_par_process (BString.int_to_qword h))
+      handle Exception e => raise (Exception e)
+           | _ => raise (Exception "Unknown Error thrown from c_collect_par_process")
+
   end
 
 end

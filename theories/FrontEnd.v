@@ -2,6 +2,7 @@ From CVM Require Import Impl Session_Config_Compiler AM_Handler AM_Manager.
 From CoplandManifestTools Require Import Manifest.
 From CLITools Require Import CLI_Tools.
 From RocqLogging Require Import Logging.
+From RocqJSON Require Import JSON.
 From EasyBakeCakeML Require Import
   EasyBakeCakeML
   ExtrCakeMLNativeString
@@ -29,9 +30,13 @@ Local Open Scope string_scope.
 (*
 Here is the usage we are aiming for:
 
-cvm [--manifest <manifest_json_value> | --manifest_file <manifest_file_path>.json] --asp_bin <asp_bin_file_location> [--req <req_json_value> | --req_file <req_file_path>.json]
+cvm [--manifest <manifest_json_value> | --manifest_file <manifest_file_path>.json] --asp_bin <asp_bin_file_location> [--req <req_json_value> | --req_file <req_file_path>.json | --stdin]
 
-Where the manifest can be provided either as a JSON string or as a file path, and the request can also be provided either as a JSON string or as a file path.
+Where the manifest can be provided either as a JSON string or as a file path, and the request can be provided as a JSON string, as a file path, or on standard input.
+
+A parent CVM starts a child for each bpar branch with --stdin. Without the
+flag stdin is never read, so an interactive invocation cannot block on the
+terminal.
 *)
 
 Definition manifest_arg_spec : arg_spec := {|
@@ -66,6 +71,14 @@ Definition request_arg_spec : arg_spec := {|
   arg_default := None
 |}.
 
+Definition stdin_arg_spec : arg_spec := {|
+  arg_name := "stdin";
+  arg_kind := ArgFlag;
+  arg_required := false;
+  arg_help := "Read the request for the CVM to execute from standard input.";
+  arg_default := None
+|}.
+
 Definition request_file_arg_spec : arg_spec := {|
   arg_name := "req_file";
   arg_kind := ArgOption;
@@ -73,42 +86,6 @@ Definition request_file_arg_spec : arg_spec := {|
   arg_help := "The file path to the request JSON file to use for the CVM.";
   arg_default := None
 |}.
-
-(*
-Inductive LogLevel : Type :=
-| Debug
-| Info
-| Warning
-| Error
-| Critical.
-*)
-Local Instance Stringifiable_LogLevel : Stringifiable LogLevel := {
-  to_string l := 
-    match l with
-    | Debug => "Debug"
-    | Info => "Info"
-    | Warning => "Warning"
-    | Error => "Error"
-    | Critical => "Critical"
-    end;
-  from_string s :=
-    match s with
-    | "Debug" => res Debug
-    | "Info" => res Info
-    | "Warning" => res Warning
-    | "Error" => res Error
-    | "Critical" => res Critical
-    | _ => err ("Invalid LogLevel string: '" ++ s ++ "', valid values are [ 'Debug', 'Info', 'Warning', 'Error', 'Critical' ].")
-    end;
-  canonical_stringification s := 
-      match s with 
-      | Debug => eq_refl
-      | Info => eq_refl
-      | Warning => eq_refl
-      | Error => eq_refl
-      | Critical => eq_refl
-      end
-}.
 
 Definition log_level_arg_spec : arg_spec := {|
   arg_name := "log_level";
@@ -124,14 +101,19 @@ Definition unwrap_opt {A B} (opt: option A) (alt : B) : Result A B :=
   | None => err alt
   end.
 
+(* A thunk, not a value: a nullary definition extracts to a top-level CakeML
+   val and would read stdin at startup, whichever mode was selected. *)
+Definition read_all_stdin (_ : unit) : string := TextIO.inputAll TextIO.stdIn.
+
 Local Open Scope map_scope.
 
-Definition cvm_front_end : unit := 
+Definition cvm_front_end : unit :=
   let comname := CommandLine.name tt in
   let comargs := CommandLine.arguments tt in
-  let args_spec := 
-    [log_level_arg_spec; manifest_arg_spec; manifest_file_arg_spec; asp_bin_arg_spec; request_arg_spec; request_file_arg_spec] in
-  let runtime := (
+  let args_spec :=
+    [stdin_arg_spec; log_level_arg_spec; manifest_arg_spec; manifest_file_arg_spec;
+     asp_bin_arg_spec; request_arg_spec; request_file_arg_spec] in
+  let runtime : Result string string := (
     args_res <- gather_args_stub comname comargs args_spec ;;
     (* let _ := log Debug Debug (to_string args_res) in *)
     (* First get the logging level *)
@@ -148,10 +130,10 @@ Definition cvm_front_end : unit :=
     manifest_val <-
       match arg_found manifest_arg, arg_found manifest_file_arg with
       | true, true => err "Both manifest and manifest_file arguments were provided. Please provide only one."
-      | true, false => 
+      | true, false =>
         arg_val <- unwrap_opt (arg_value manifest_arg) "Manifest argument value was not found." ;;
         from_string arg_val
-      | false, true => 
+      | false, true =>
         arg_val <- unwrap_opt (arg_value manifest_file_arg) "Manifest file argument value was not found." ;;
         (* Read the file content if manifest_file is provided *)
         (* NOTE: This should probably be exception catching, but not done yet! *)
@@ -167,35 +149,37 @@ Definition cvm_front_end : unit :=
     asp_bin_val <- unwrap_opt (arg_value asp_bin_arg) "ASP binary argument value was not found." ;;
     _ <- debug_log ("ASP binary value: " ++ asp_bin_val) ;;
     (* Parse the manifest *)
-    let am_manager_conf := (mkAM_Man_Conf manifest_val asp_bin_val) in
+    let am_manager_conf := (mkAM_Man_Conf manifest_val asp_bin_val log_level) in
     (* Getting the request argument *)
     _ <- debug_log "Parsing request arguments." ;;
     request_arg <- unwrap_opt (args_res ![ "req" ]) "Request argument is required." ;;
     request_file_arg <- unwrap_opt (args_res ![ "req_file" ]) "Request file argument is required." ;;
-    request_val <- 
-      match arg_found request_arg, arg_found request_file_arg with
-      | true, true => err "Both req and req_file arguments were provided. Please provide only one."
-      | true, false => 
+    stdin_arg <- unwrap_opt (args_res ![ "stdin" ]) "Stdin argument is required." ;;
+    request_str <-
+      match arg_found request_arg, arg_found request_file_arg, arg_found stdin_arg with
+      | true, false, false =>
         _ <- debug_log "Using request argument value." ;;
-        (* If req is provided, parse it *)
+        (* If req is provided, use it directly *)
         arg_val <- unwrap_opt (arg_value request_arg) "Request argument value was not found." ;;
         _ <- debug_log ("Request argument value: " ++ arg_val) ;;
-        from_string arg_val
-      | false, true => 
+        res arg_val
+      | false, true, false =>
         _ <- debug_log "Using request file argument value." ;;
         (* If req_file is provided, read the file content *)
         arg_val <- unwrap_opt (arg_value request_file_arg) "Request file argument value was not found." ;;
         _ <- debug_log ("Request file argument value: " ++ arg_val) ;;
         (* NOTE: This should probably be exception catching, but not done yet! *)
-        (* Read the file content if req_file is provided *)
         let str_val := TextIO.readFile arg_val in
         _ <- debug_log ("Request file content: " ++ str_val) ;;
-        (* Convert the string to JSON *)
-        from_string str_val
-      | false, false => err "Request argument is required. Please provide either --req or --req_file."
+        res str_val
+      | false, false, true =>
+        _ <- debug_log "Reading the request from standard input." ;;
+        res (read_all_stdin tt)
+      | false, false, false => err "Request argument is required. Please provide one of --req, --req_file or --stdin."
+      | _, _, _ => err "More than one of req, req_file and stdin was provided. Please provide only one."
       end ;;
     (* Actually process the request *)
-    handle_AM_request am_manager_conf request_val
+    handle_AM_request am_manager_conf request_str
   ) in
   match runtime with
   | res resp_str => TextIO.printLn resp_str

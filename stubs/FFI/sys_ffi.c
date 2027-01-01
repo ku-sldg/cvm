@@ -7,120 +7,22 @@
 #include <errno.h>
 #include <unistd.h>
 #include <sys/wait.h>
+#include <fcntl.h>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
 #include "shared_ffi_fns.h"
 #include "buffer_manager.h"
 
-#define SUCCESS 0x00
-#define BUFFER_OVERFLOW 0xe0
 #define PATH_ERROR 0xe1
 #define FORK_ERROR 0xe2
 #define PIPE_ERROR 0xe3
 
 #define STDIN_WRITE_ERROR 0xe5
-#define FAILED_TO_READ_FILE 0xed
-#define FAILED_TO_REALLOC_BUFFER 0xee
-#define FAILED_TO_ALLOCATE_BUFFER 0xef
-#define INSUFFICIENT_OUTPUT 0xf0
-#define NEED_MORE_THAN_32_BITS_FOR_LENGTH 0xf1
+#define PAR_TABLE_ERROR 0xe6
 #define INPUT_DECODE_ERROR 0xf2
 #define FILE_READ_ERROR 0xfe
 #define FILE_CLOSE_ERROR 0xff
-
-/**
- * Function to read from a FILE* stream until EOF via buffered I/O.
- * Returns:
- *
- * 0x00 = Success
- * 0xe0 = Buffer overflow (should not happen with proper sizing)
- * 0xed = Failed to read from file properly
- * 0xee = Buffer reallocation error
- * 0xef = Failed to allocate initial buffer
- *
- * Note: On error, *buffer is set to NULL and any allocated memory is freed.
- */
-uint8_t read_until_eof(FILE *file, size_t INITIAL_BUFFER_SIZE, char **buffer, size_t *total_read)
-{
-  // Input validation
-  if (file == NULL || buffer == NULL || total_read == NULL)
-  {
-    DEBUG_PRINTF("read_until_eof: Invalid input parameters\n");
-    if (buffer != NULL)
-      *buffer = NULL;
-    if (total_read != NULL)
-      *total_read = 0;
-    return FAILED_TO_ALLOCATE_BUFFER;
-  }
-
-  // Ensure minimum buffer size
-  if (INITIAL_BUFFER_SIZE < 64)
-  {
-    INITIAL_BUFFER_SIZE = 64;
-  }
-
-  size_t buffer_size = INITIAL_BUFFER_SIZE;
-  *total_read = 0;
-  *buffer = malloc(buffer_size);
-
-  if (*buffer == NULL)
-  {
-    DEBUG_PRINTF("read_until_eof: Failed to allocate initial buffer of size %zu\n", buffer_size);
-    return FAILED_TO_ALLOCATE_BUFFER;
-  }
-
-  size_t bytes_read;
-  while ((bytes_read = fread(
-              *buffer + *total_read,         // Start writing at the start of the buffer + any offset for what we've already read
-              1,                             // Read 1 byte at a time
-              buffer_size - *total_read - 1, // Read all the way to the end of the buffer - the items already read - 1 for null terminator
-              file)) > 0)
-  {
-    *total_read += bytes_read;
-
-    // Check if we need to resize the buffer
-    if (*total_read + 1 > buffer_size)
-    {
-      // This should never happen, but just in case
-      DEBUG_PRINTF("read_until_eof: Buffer overflow detected\n");
-      free(*buffer);
-      *buffer = NULL;
-      return BUFFER_OVERFLOW;
-    }
-    else if (*total_read >= (buffer_size - 1))
-    {
-      buffer_size *= 2;
-      DEBUG_PRINTF("read_until_eof: Resizing buffer from %zu to %zu bytes\n", buffer_size / 2, buffer_size);
-      // Resize and reallocate (safely moves the ptrs)
-      char *new_buffer = realloc(*buffer, buffer_size);
-
-      // Checks if realloc fails
-      if (new_buffer == NULL)
-      {
-        DEBUG_PRINTF("read_until_eof: Failed to reallocate buffer to %zu bytes\n", buffer_size);
-        // Ptr wasn't properly moved, so we need to free the old buffer
-        free(*buffer);
-        *buffer = NULL;
-        return FAILED_TO_REALLOC_BUFFER;
-      }
-
-      // Update the buffer ptr, (realloc already freed the old buffer)
-      *buffer = new_buffer;
-    }
-  }
-
-  // Handle errors in fread
-  if (ferror(file))
-  {
-    DEBUG_PRINTF("read_until_eof: Error reading from file\n");
-    free(*buffer);
-    *buffer = NULL;
-    return FAILED_TO_READ_FILE;
-  }
-
-  // Null-terminate the buffer
-  (*buffer)[*total_read] = '\0';
-
-  return SUCCESS;
-}
 
 /**
  * Write all bytes to a file descriptor, handling partial writes.
@@ -156,6 +58,66 @@ static void safe_close(int fd)
 }
 
 /**
+ * Reads a child's stdout to EOF, waits for the child, and writes the
+ * buffered-output header for what it read to 'a'. Closes stdout_fd and reaps pid on every path.
+ * A child that exits non-zero or is killed by a signal is FILE_CLOSE_ERROR.
+ */
+static void collect_child_output(const char *who, int stdout_fd, pid_t pid, char *a, const long alen)
+{
+  (void)who; // Only used in debug builds
+  FILE *child_stdout = fdopen(stdout_fd, "r");
+  if (child_stdout == NULL)
+  {
+    DEBUG_PRINTF("%s: fdopen failed on child stdout: %s\n", who, strerror(errno));
+    safe_close(stdout_fd);
+    waitpid(pid, NULL, 0);
+    a[BUFFERED_OUTPUT_CODE_START] = FILE_READ_ERROR;
+    return;
+  }
+
+  char *buffer = NULL;
+  size_t output_length = 0;
+  uint8_t out_code = read_until_eof(child_stdout, 4096, &buffer, &output_length);
+  DEBUG_PRINTF("%s: Read %zu bytes from child stdout\n", who, output_length);
+
+  // fclose also closes the underlying fd
+  fclose(child_stdout);
+
+  int status = 0;
+  pid_t wp;
+  do
+  {
+    wp = waitpid(pid, &status, 0);
+  } while (wp < 0 && errno == EINTR);
+
+  if (wp < 0)
+  {
+    DEBUG_PRINTF("%s: waitpid failed: %s\n", who, strerror(errno));
+    free(buffer);
+    a[BUFFERED_OUTPUT_CODE_START] = FILE_READ_ERROR;
+    return;
+  }
+
+  if ((WIFEXITED(status) && WEXITSTATUS(status) != 0) || WIFSIGNALED(status))
+  {
+    DEBUG_PRINTF("%s: Child failed with wait status %d\n", who, status);
+    free(buffer);
+    a[BUFFERED_OUTPUT_CODE_START] = FILE_CLOSE_ERROR;
+    return;
+  }
+
+  if (out_code != SUCCESS)
+  {
+    DEBUG_PRINTF("%s: Error reading child output: %d\n", who, out_code);
+    free(buffer);
+    a[BUFFERED_OUTPUT_CODE_START] = (char)out_code;
+    return;
+  }
+
+  set_new_buffer_with_header(buffer, output_length, a, alen);
+}
+
+/**
  * FFI function to spawn a process, send input on its stdin, close the write
  * end of the pipe (allowing the process to finish reading), and then read
  * the process's stdout output.
@@ -188,12 +150,7 @@ static void safe_close(int fd)
 void ffiexec_process_io(const char *commandIn, const long clen, char *a, const long alen)
 {
   const uint8_t RESPONSE_CODE_START = 0;
-  const uint8_t RESPONSE_CODE_LENGTH = 1;
-  const uint8_t OUTPUT_LENGTH_START = RESPONSE_CODE_START + RESPONSE_CODE_LENGTH;
-  const uint8_t OUTPUT_LENGTH_LENGTH = 4;
-  const uint8_t OUTPUT_BUFFER_ID_START = OUTPUT_LENGTH_START + OUTPUT_LENGTH_LENGTH;
-  const uint8_t OUTPUT_BUFFER_ID_LENGTH = 4;
-  const uint8_t HEADER_LENGTH = OUTPUT_BUFFER_ID_START + OUTPUT_BUFFER_ID_LENGTH;
+  const uint8_t HEADER_LENGTH = BUFFERED_OUTPUT_HEADER_LENGTH;
 
   const uint8_t INPUT_PATH_LEN_SIZE = 4; // 4 bytes for process path length
 
@@ -359,103 +316,207 @@ void ffiexec_process_io(const char *commandIn, const long clen, char *a, const l
   // Close write end → sends EOF to the child's stdin
   safe_close(stdin_pipe[1]);
 
-  // ---------- Read child's stdout ----------
-  FILE *child_stdout = fdopen(stdout_pipe[0], "r");
-  if (child_stdout == NULL)
+  // ---------- Read child's stdout, wait for it, and write the output header ----------
+  collect_child_output("ffiexec_process_io", stdout_pipe[0], pid, a, alen);
+}
+
+/* ── Parallel branches ─────────────────────────────────────────────────────
+ * A bpar branch runs in a child CVM: this same executable, started with the
+ * arguments the caller gives and fed its request on stdin. The child's stdout
+ * pipe and pid wait here until the parent collects the branch; the handle
+ * the parent holds is the slot. The table belongs to one process.
+ * ────────────────────────────────────────────────────────────────────────── */
+#define PAR_MAX 64
+
+struct par_handle { int in_use; int fd; pid_t pid; };
+static struct par_handle par_handles[PAR_MAX];
+
+/* Returns the new handle, or -1 if the table is full. */
+static int par_put(int fd, pid_t pid)
+{
+  for (int i = 0; i < PAR_MAX; i++)
+    if (!par_handles[i].in_use)
+    {
+      par_handles[i] = (struct par_handle){ 1, fd, pid };
+      return i;
+    }
+  return -1;
+}
+
+static int par_take(int handle, int *fd, pid_t *pid)
+{
+  if (handle < 0 || handle >= PAR_MAX || !par_handles[handle].in_use) return -1;
+  *fd = par_handles[handle].fd;
+  *pid = par_handles[handle].pid;
+  par_handles[handle].in_use = 0;
+  return 0;
+}
+
+/* The running executable's path, so a child is always this same CVM. */
+static int self_exe_path(char *buf, size_t len)
+{
+#ifdef __APPLE__
+  uint32_t size = (uint32_t)len;
+  if (_NSGetExecutablePath(buf, &size) != 0) return -1;
+  char *real = realpath(buf, NULL);
+  if (real == NULL) return -1;
+  if (strlen(real) >= len) { free(real); return -1; }
+  strcpy(buf, real);
+  free(real);
+  return 0;
+#else
+  ssize_t n = readlink("/proc/self/exe", buf, len - 1);
+  if (n < 0) return -1;
+  buf[n] = '\0';
+  return 0;
+#endif
+}
+
+#define PAR_MAX_ARGS 32
+
+static void par_free_args(char **args, int n)
+{
+  for (int i = 0; i < n; i++) free(args[i]);
+}
+
+/* ffispawn_par_process
+ * Input:  [ NArgs : 4 bytes (big-endian) ;
+ *           ( ArgLen : 4 bytes ; Arg : ArgLen bytes ) * NArgs ;
+ *           Input : remaining bytes ]
+ * Output: [ SuccessCode : 1 byte ; Handle : 4 bytes (big-endian) ]
+ * Forks a child CVM with the given arguments, writes Input to its stdin and
+ * records its stdout pipe and pid under a new handle. Does not wait. */
+void ffispawn_par_process(const char *commandIn, const long clen, char *a, const long alen)
+{
+  if (a == NULL || alen < 5) return;
+  if (commandIn == NULL || clen < 4) { a[0] = INPUT_DECODE_ERROR; return; }
+
+  const size_t len   = (size_t)clen;
+  int          nargs = qword_to_int((unsigned char *)commandIn);
+  if (nargs < 0 || nargs > PAR_MAX_ARGS) { a[0] = INPUT_DECODE_ERROR; return; }
+
+  /* argv[0] is the executable; argv[1..nargs] are copies owned here. */
+  char  *argv[PAR_MAX_ARGS + 2];
+  char **args = argv + 1;
+  size_t off  = 4;
+  for (int i = 0; i < nargs; i++)
   {
-    DEBUG_PRINTF("ffiexec_process_io: fdopen failed on child stdout: %s\n", strerror(errno));
+    if (len - off < 4) { par_free_args(args, i); a[0] = INPUT_DECODE_ERROR; return; }
+    int arg_len = qword_to_int((unsigned char *)commandIn + off);
+    off += 4;
+    if (arg_len < 0 || (size_t)arg_len > len - off ||
+        memchr(commandIn + off, '\0', (size_t)arg_len) != NULL)
+    {
+      par_free_args(args, i);
+      a[0] = INPUT_DECODE_ERROR;
+      return;
+    }
+    args[i] = malloc((size_t)arg_len + 1);
+    if (args[i] == NULL) { par_free_args(args, i); a[0] = FAILED_TO_ALLOCATE_BUFFER; return; }
+    memcpy(args[i], commandIn + off, (size_t)arg_len);
+    args[i][arg_len] = '\0';
+    off += (size_t)arg_len;
+  }
+  const char *input     = commandIn + off;
+  size_t      input_len = len - off;
+
+  char self_path[PATH_MAX];
+  if (self_exe_path(self_path, sizeof self_path) != 0)
+  {
+    par_free_args(args, nargs);
+    a[0] = PATH_ERROR;
+    return;
+  }
+  argv[0]         = self_path;
+  argv[nargs + 1] = NULL;
+
+  int stdin_pipe[2], stdout_pipe[2];
+  if (pipe(stdin_pipe) != 0) { par_free_args(args, nargs); a[0] = PIPE_ERROR; return; }
+  if (pipe(stdout_pipe) != 0)
+  {
+    safe_close(stdin_pipe[0]); safe_close(stdin_pipe[1]);
+    par_free_args(args, nargs);
+    a[0] = PIPE_ERROR;
+    return;
+  }
+
+  pid_t pid = fork();
+  if (pid < 0)
+  {
+    safe_close(stdin_pipe[0]); safe_close(stdin_pipe[1]);
+    safe_close(stdout_pipe[0]); safe_close(stdout_pipe[1]);
+    par_free_args(args, nargs);
+    a[0] = FORK_ERROR;
+    return;
+  }
+
+  if (pid == 0)
+  {
+    close(stdin_pipe[1]);
+    if (dup2(stdin_pipe[0], STDIN_FILENO) < 0) _exit(127);
+    close(stdin_pipe[0]);
+    close(stdout_pipe[0]);
+    if (dup2(stdout_pipe[1], STDOUT_FILENO) < 0) _exit(127);
+    close(stdout_pipe[1]);
+    execv(self_path, argv);
+    fprintf(stderr, "ffispawn_par_process: execv failed for '%s': %s\n",
+            self_path, strerror(errno));
+    _exit(127);
+  }
+
+  par_free_args(args, nargs);
+  safe_close(stdin_pipe[0]);
+  safe_close(stdout_pipe[1]);
+  fcntl(stdout_pipe[0], F_SETFD, FD_CLOEXEC); /* later children must not inherit it */
+
+  if (input_len > 0 && write_all(stdin_pipe[1], input, input_len) != 0)
+  {
+    safe_close(stdin_pipe[1]); safe_close(stdout_pipe[0]);
+    waitpid(pid, NULL, 0);
+    a[0] = STDIN_WRITE_ERROR;
+    return;
+  }
+  safe_close(stdin_pipe[1]); /* EOF: the child can finish reading stdin */
+
+  int handle = par_put(stdout_pipe[0], pid);
+  if (handle < 0)
+  {
     safe_close(stdout_pipe[0]);
     waitpid(pid, NULL, 0);
-    a[RESPONSE_CODE_START] = FILE_READ_ERROR;
+    a[0] = PAR_TABLE_ERROR;
     return;
   }
+  int_to_qword(handle, (unsigned char *)&a[1]);
+  a[0] = SUCCESS;
+  DEBUG_PRINTF("ffispawn_par_process: handle=%d pid=%d\n", handle, pid);
+}
 
-  char *buffer = NULL;
-  size_t output_length = 0;
-  uint8_t out_code = read_until_eof(child_stdout, 4096, &buffer, &output_length);
-  DEBUG_PRINTF("ffiexec_process_io: Read %zu bytes from child stdout\n", output_length);
+/* fficollect_par_process
+ * Input:  [ Handle : 4 bytes (big-endian) ]
+ * Output: buffer-manager header, as ffiexec_process_io.
+ * Waits for the child behind Handle and returns its stdout. */
+void fficollect_par_process(const char *commandIn, const long clen, char *a, const long alen)
+{
+  const uint8_t RESPONSE_CODE_START = 0;
+  const uint8_t HEADER_LENGTH       = BUFFERED_OUTPUT_HEADER_LENGTH;
 
-  // fclose also closes the underlying fd (stdout_pipe[0])
-  fclose(child_stdout);
-
-  // ---------- Wait for child to exit ----------
-  int status = 0;
-  pid_t wp;
-  do
+  if (commandIn == NULL || a == NULL || alen < HEADER_LENGTH || clen < 4)
   {
-    wp = waitpid(pid, &status, 0);
-  } while (wp < 0 && errno == EINTR);
-
-  if (wp < 0)
-  {
-    DEBUG_PRINTF("ffiexec_process_io: waitpid failed: %s\n", strerror(errno));
-    if (buffer != NULL)
-      free(buffer);
-    a[RESPONSE_CODE_START] = FILE_READ_ERROR;
+    if (a != NULL && alen >= 1) a[0] = INPUT_DECODE_ERROR;
     return;
   }
+  memset(a, 0, (size_t)alen);
 
-  // Check child exit status
-  if (WIFEXITED(status) && WEXITSTATUS(status) != 0)
+  int   handle = qword_to_int((unsigned char *)commandIn);
+  int   pipe_read_fd;
+  pid_t pid;
+  if (par_take(handle, &pipe_read_fd, &pid) != 0)
   {
-    DEBUG_PRINTF("ffiexec_process_io: Child exited with code %d\n", WEXITSTATUS(status));
-    if (buffer != NULL)
-      free(buffer);
-    a[RESPONSE_CODE_START] = FILE_CLOSE_ERROR;
+    DEBUG_PRINTF("fficollect_par_process: no branch behind handle=%d\n", handle);
+    a[RESPONSE_CODE_START] = PAR_TABLE_ERROR;
     return;
   }
-  else if (WIFSIGNALED(status))
-  {
-    DEBUG_PRINTF("ffiexec_process_io: Child killed by signal %d\n", WTERMSIG(status));
-    if (buffer != NULL)
-      free(buffer);
-    a[RESPONSE_CODE_START] = FILE_CLOSE_ERROR;
-    return;
-  }
+  DEBUG_PRINTF("fficollect_par_process: handle=%d fd=%d pid=%d\n", handle, pipe_read_fd, pid);
 
-  // ---------- Handle read errors ----------
-  if (out_code != SUCCESS)
-  {
-    DEBUG_PRINTF("ffiexec_process_io: Error reading child output: %d\n", out_code);
-    if (buffer != NULL)
-      free(buffer);
-    a[RESPONSE_CODE_START] = out_code;
-    return;
-  }
-
-  if (buffer == NULL)
-  {
-    DEBUG_PRINTF("ffiexec_process_io: No buffer allocated despite SUCCESS status\n");
-    a[RESPONSE_CODE_START] = FAILED_TO_ALLOCATE_BUFFER;
-    return;
-  }
-
-  // ---------- Validate output length ----------
-  if (output_length > UINT32_MAX)
-  {
-    DEBUG_PRINTF("ffiexec_process_io: Output length %zu exceeds UINT32_MAX\n", output_length);
-    free(buffer);
-    a[RESPONSE_CODE_START] = NEED_MORE_THAN_32_BITS_FOR_LENGTH;
-    return;
-  }
-
-  // ---------- Store output in buffer manager and write response header ----------
-  int buffer_id = set_new_buffer((long)output_length, buffer);
-  if (buffer_id < 0)
-  {
-    DEBUG_PRINTF("ffiexec_process_io: Failed to store output buffer (error %d)\n", buffer_id);
-    free(buffer);
-    a[RESPONSE_CODE_START] = FAILED_TO_ALLOCATE_BUFFER;
-    return;
-  }
-
-  DEBUG_PRINTF("ffiexec_process_io: Stored %zu bytes in buffer %d\n", output_length, buffer_id);
-
-  assert(sizeof(uint32_t) == OUTPUT_LENGTH_LENGTH);
-  assert(sizeof(uint32_t) == OUTPUT_BUFFER_ID_LENGTH);
-  int_to_qword((int)output_length, (unsigned char *)&a[OUTPUT_LENGTH_START]);
-  int_to_qword(buffer_id, (unsigned char *)&a[OUTPUT_BUFFER_ID_START]);
-
-  a[RESPONSE_CODE_START] = SUCCESS;
-  DEBUG_PRINTF("ffiexec_process_io: Function completed successfully\n");
+  collect_child_output("fficollect_par_process", pipe_read_fd, pid, a, alen);
 }

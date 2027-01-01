@@ -21,5 +21,12 @@ Definition make_fs_request (path : FS_Location) (str : string) : Result string s
 
 Definition aspid_to_fs_location (aspid : ASP_ID) : FS_Location. Admitted.
 
-(** * Stub to simulate EvidenceT collected by a parallel CVM instance *)
-Definition parallel_vm_thread (l:Loc) (p:Plc) (e:Evidence) (t: Term) : Result Evidence CVM_Error.  Admitted.
+(* The two halves of a bpar branch. The parent spawns a child CVM with
+   command-line arguments [args] and writes [input], a serialised
+   ProtocolRunRequest, to its stdin; the result is a handle for that child.
+   Collect waits for the child behind [handle] and returns its stdout, a
+   serialised ProtocolRunResponse. *)
+Definition spawn_cvm_process (args : list string) (input : string)
+    : Result nat string. Admitted.
+
+Definition collect_cvm_process (handle : nat) : Result string string. Admitted.
