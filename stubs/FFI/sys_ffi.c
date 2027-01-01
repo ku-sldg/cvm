@@ -345,18 +345,31 @@ void ffiexec_process_io(const char *commandIn, const long clen, char *a, const l
 struct par_handle { int in_use; int fd; pid_t pid; };
 static struct par_handle par_handles[PAR_MAX];
 
-/* At exit, stops branches that were started and never collected. Reaches
- * direct children only: not their own children, nor an ASP one is running. */
+/* Stops a child CVM and reaps it. Reaches that process only: not its own
+ * children, nor an ASP it is running. */
+static void par_stop(pid_t pid)
+{
+  kill(pid, SIGTERM);
+  while (waitpid(pid, NULL, 0) < 0 && errno == EINTR)
+    ;
+}
+
+/* At exit, stops branches that were started and never collected. */
 static void par_stop_uncollected(void)
 {
   for (int i = 0; i < PAR_MAX; i++)
     if (par_handles[i].in_use)
     {
-      kill(par_handles[i].pid, SIGTERM);
-      while (waitpid(par_handles[i].pid, NULL, 0) < 0 && errno == EINTR)
-        ;
+      par_stop(par_handles[i].pid);
       par_handles[i].in_use = 0;
     }
+}
+
+static int par_has_free_slot(void)
+{
+  for (int i = 0; i < PAR_MAX; i++)
+    if (!par_handles[i].in_use) return 1;
+  return 0;
 }
 
 /* Returns the new handle, or -1 if the table is full. */
@@ -428,6 +441,8 @@ void ffispawn_par_process(const char *commandIn, const long clen, char *a, const
   const size_t len   = (size_t)clen;
   int          nargs = qword_to_int((unsigned char *)commandIn);
   if (nargs < 0 || nargs > PAR_MAX_ARGS) { a[0] = INPUT_DECODE_ERROR; return; }
+  /* Checked before the fork, so a full table starts no child. */
+  if (!par_has_free_slot()) { a[0] = PAR_TABLE_ERROR; return; }
 
   /* argv[0] is the executable; argv[1..nargs] are copies owned here. */
   char  *argv[PAR_MAX_ARGS + 2];
@@ -506,7 +521,7 @@ void ffispawn_par_process(const char *commandIn, const long clen, char *a, const
   if (input_len > 0 && write_all(stdin_pipe[1], input, input_len) != 0)
   {
     safe_close(stdin_pipe[1]); safe_close(stdout_pipe[0]);
-    waitpid(pid, NULL, 0);
+    par_stop(pid);
     a[0] = STDIN_WRITE_ERROR;
     return;
   }
@@ -516,7 +531,7 @@ void ffispawn_par_process(const char *commandIn, const long clen, char *a, const
   if (handle < 0)
   {
     safe_close(stdout_pipe[0]);
-    waitpid(pid, NULL, 0);
+    par_stop(pid);
     a[0] = PAR_TABLE_ERROR;
     return;
   }
