@@ -24,18 +24,20 @@ structure IO_Axioms = struct
   val make_network_request : (System_Types.coq_IP_Port -> string -> (string,
                             string) ResultMonad.coq_Result) =
     (fn ipport => fn reqstr =>
-    let 
+    (let 
       val (ip, port) = decodeUUID ipport
       (* val _ = print ("Decoded UUID to: " ^ ip ^ ":" ^ (Int.toString port) ^ "\n") *)
       val socket = SocketFFI.connect ip port
       (* val _ = print ("Connected to " ^ ip ^ ":" ^ (Int.toString port) ^ "\n") *)
-      val sendReq = SocketFFI.send socket reqstr
-      val resp = SocketFFI.recv socket
+      val resp = (SocketFFI.send socket reqstr; SocketFFI.recv socket)
+                 handle SocketFFI.Exception e =>
+                   (SocketFFI.close socket; raise (SocketFFI.Exception e))
       val _ = SocketFFI.close socket
     in
-      (* TODO: Should really do some error handling in here! *)
       ResultMonad.Coq_res resp
-    end
+    end)
+    handle SocketFFI.Exception e => ResultMonad.Coq_err e
+         | FalseException e => ResultMonad.Coq_err e
     )
    (* failwith "AXIOM TO BE REALIZED (CVM.IO_Axioms.make_network_request)" *)
 
@@ -52,9 +54,9 @@ structure IO_Axioms = struct
         val resp = SysFFI.c_exec_process_io path reqstr
         (* val _ = print ("Got back a response from the ASP: \n" ^ resp ^ "\n") *)
       in
-        (* TODO: Should really do some error handling in here! *)
         ResultMonad.Coq_res resp
-      end))
+      end)
+      handle SysFFI.Exception e => ResultMonad.Coq_err e)
    (* failwith "AXIOM TO BE REALIZED (CVM.IO_Axioms.make_fs_request)" *)
 
  (** val aspid_to_fs_location :
