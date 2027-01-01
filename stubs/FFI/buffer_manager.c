@@ -207,3 +207,47 @@ uint8_t read_until_eof(FILE *file, size_t INITIAL_BUFFER_SIZE, char **buffer, si
 
   return SUCCESS;
 }
+
+/**
+ * Hands a malloc'd buffer of [length] bytes to the registry and writes the
+ * reply header for it. Takes ownership: the buffer is freed on any failure.
+ * Returns the status code it wrote.
+ */
+uint8_t publish_buffer(char *buffer, size_t length, char *reply, const long reply_length)
+{
+  if (reply == NULL || reply_length < BUFFER_REPLY_LENGTH)
+  {
+    DEBUG_PRINTF("publish_buffer: Reply buffer too small for the header\n");
+    free(buffer);
+    return INSUFFICIENT_OUTPUT;
+  }
+
+  uint8_t code = SUCCESS;
+  int buffer_id = -1;
+  if (buffer == NULL)
+  {
+    code = FAILED_TO_ALLOCATE_BUFFER;
+  }
+  else if (length > UINT32_MAX)
+  {
+    code = NEED_MORE_THAN_32_BITS_FOR_LENGTH;
+  }
+  else if ((buffer_id = set_new_buffer((long)length, buffer)) < 0)
+  {
+    code = FAILED_TO_ALLOCATE_BUFFER;
+  }
+
+  if (code != SUCCESS)
+  {
+    DEBUG_PRINTF("publish_buffer: Failed with status %d\n", code);
+    free(buffer);
+    reply[0] = (char)code;
+    return code;
+  }
+
+  reply[0] = SUCCESS;
+  int_to_qword((int)length, (unsigned char *)&reply[1]);
+  int_to_qword(buffer_id, (unsigned char *)&reply[5]);
+  DEBUG_PRINTF("publish_buffer: Stored %zu bytes in buffer %d\n", length, buffer_id);
+  return SUCCESS;
+}

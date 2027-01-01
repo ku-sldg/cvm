@@ -20,7 +20,6 @@
 
 #define STDIN_WRITE_ERROR 0xe5
 #define PAR_TABLE_ERROR 0xe6
-#define INSUFFICIENT_OUTPUT 0xf0
 #define INPUT_DECODE_ERROR 0xf2
 #define FILE_READ_ERROR 0xfe
 #define FILE_CLOSE_ERROR 0xff
@@ -91,12 +90,7 @@ static void safe_close(int fd)
 void ffiexec_process_io(const char *commandIn, const long clen, char *a, const long alen)
 {
   const uint8_t RESPONSE_CODE_START = 0;
-  const uint8_t RESPONSE_CODE_LENGTH = 1;
-  const uint8_t OUTPUT_LENGTH_START = RESPONSE_CODE_START + RESPONSE_CODE_LENGTH;
-  const uint8_t OUTPUT_LENGTH_LENGTH = 4;
-  const uint8_t OUTPUT_BUFFER_ID_START = OUTPUT_LENGTH_START + OUTPUT_LENGTH_LENGTH;
-  const uint8_t OUTPUT_BUFFER_ID_LENGTH = 4;
-  const uint8_t HEADER_LENGTH = OUTPUT_BUFFER_ID_START + OUTPUT_BUFFER_ID_LENGTH;
+  const uint8_t HEADER_LENGTH = BUFFER_REPLY_LENGTH;
 
   const uint8_t INPUT_PATH_LEN_SIZE = 4; // 4 bytes for process path length
 
@@ -326,41 +320,9 @@ void ffiexec_process_io(const char *commandIn, const long clen, char *a, const l
     return;
   }
 
-  if (buffer == NULL)
-  {
-    DEBUG_PRINTF("ffiexec_process_io: No buffer allocated despite SUCCESS status\n");
-    a[RESPONSE_CODE_START] = FAILED_TO_ALLOCATE_BUFFER;
-    return;
-  }
-
-  // ---------- Validate output length ----------
-  if (output_length > UINT32_MAX)
-  {
-    DEBUG_PRINTF("ffiexec_process_io: Output length %zu exceeds UINT32_MAX\n", output_length);
-    free(buffer);
-    a[RESPONSE_CODE_START] = NEED_MORE_THAN_32_BITS_FOR_LENGTH;
-    return;
-  }
-
   // ---------- Store output in buffer manager and write response header ----------
-  int buffer_id = set_new_buffer((long)output_length, buffer);
-  if (buffer_id < 0)
-  {
-    DEBUG_PRINTF("ffiexec_process_io: Failed to store output buffer (error %d)\n", buffer_id);
-    free(buffer);
-    a[RESPONSE_CODE_START] = FAILED_TO_ALLOCATE_BUFFER;
-    return;
-  }
-
-  DEBUG_PRINTF("ffiexec_process_io: Stored %zu bytes in buffer %d\n", output_length, buffer_id);
-
-  assert(sizeof(uint32_t) == OUTPUT_LENGTH_LENGTH);
-  assert(sizeof(uint32_t) == OUTPUT_BUFFER_ID_LENGTH);
-  int_to_qword((int)output_length, (unsigned char *)&a[OUTPUT_LENGTH_START]);
-  int_to_qword(buffer_id, (unsigned char *)&a[OUTPUT_BUFFER_ID_START]);
-
-  a[RESPONSE_CODE_START] = SUCCESS;
-  DEBUG_PRINTF("ffiexec_process_io: Function completed successfully\n");
+  publish_buffer(buffer, output_length, a, alen);
+  DEBUG_PRINTF("ffiexec_process_io: Stored %zu bytes\n", output_length);
 }
 
 /* ── Parallel branches ─────────────────────────────────────────────────────
@@ -540,10 +502,8 @@ void ffispawn_par_process(const char *commandIn, const long clen, char *a, const
  * Waits for the child behind Handle and returns its stdout. */
 void fficollect_par_process(const char *commandIn, const long clen, char *a, const long alen)
 {
-  const uint8_t RESPONSE_CODE_START    = 0;
-  const uint8_t OUTPUT_LENGTH_START    = 1;
-  const uint8_t OUTPUT_BUFFER_ID_START = 5;
-  const uint8_t HEADER_LENGTH          = 9;
+  const uint8_t RESPONSE_CODE_START = 0;
+  const uint8_t HEADER_LENGTH       = BUFFER_REPLY_LENGTH;
 
   if (commandIn == NULL || a == NULL || alen < HEADER_LENGTH || clen < 4)
   {
@@ -601,29 +561,12 @@ void fficollect_par_process(const char *commandIn, const long clen, char *a, con
     return;
   }
 
-  if (out_code != SUCCESS || buffer == NULL)
+  if (out_code != SUCCESS)
   {
     if (buffer) free(buffer);
-    a[RESPONSE_CODE_START] = (out_code != SUCCESS) ? out_code : FAILED_TO_ALLOCATE_BUFFER;
+    a[RESPONSE_CODE_START] = out_code;
     return;
   }
-  if (output_length > UINT32_MAX)
-  {
-    free(buffer);
-    a[RESPONSE_CODE_START] = NEED_MORE_THAN_32_BITS_FOR_LENGTH;
-    return;
-  }
-
-  int buffer_id = set_new_buffer((long)output_length, buffer);
-  if (buffer_id < 0)
-  {
-    free(buffer);
-    a[RESPONSE_CODE_START] = FAILED_TO_ALLOCATE_BUFFER;
-    return;
-  }
-
-  int_to_qword((int)output_length, (unsigned char *)&a[OUTPUT_LENGTH_START]);
-  int_to_qword(buffer_id,          (unsigned char *)&a[OUTPUT_BUFFER_ID_START]);
-  a[RESPONSE_CODE_START] = SUCCESS;
+  publish_buffer(buffer, output_length, a, alen);
   DEBUG_PRINTF("fficollect_par_process: collected %zu bytes from pid=%d\n", output_length, pid);
 }
