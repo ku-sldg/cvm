@@ -8,6 +8,7 @@
 #include <unistd.h>
 #include <sys/wait.h>
 #include <fcntl.h>
+#include <signal.h>
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
 #endif
@@ -27,9 +28,18 @@
 /**
  * Write all bytes to a file descriptor, handling partial writes.
  * Returns 0 on success, -1 on failure.
+ * SIGPIPE is ignored during the write, so a reader that is gone gives EPIPE
+ * instead of killing us; it is restored after, as children inherit "ignored".
  */
 static int write_all(int fd, const char *data, size_t len)
 {
+  struct sigaction ignore, previous;
+  memset(&ignore, 0, sizeof ignore);
+  ignore.sa_handler = SIG_IGN;
+  sigemptyset(&ignore.sa_mask);
+  int restore = (sigaction(SIGPIPE, &ignore, &previous) == 0);
+
+  int result = 0;
   size_t total_written = 0;
   while (total_written < len)
   {
@@ -39,11 +49,15 @@ static int write_all(int fd, const char *data, size_t len)
       if (errno == EINTR)
         continue; // Retry on interrupt
       DEBUG_PRINTF("write_all: write() failed: %s\n", strerror(errno));
-      return -1;
+      result = -1;
+      break;
     }
     total_written += (size_t)n;
   }
-  return 0;
+
+  if (restore)
+    sigaction(SIGPIPE, &previous, NULL);
+  return result;
 }
 
 /**
@@ -70,7 +84,8 @@ static void collect_child_output(const char *who, int stdout_fd, pid_t pid, char
   {
     DEBUG_PRINTF("%s: fdopen failed on child stdout: %s\n", who, strerror(errno));
     safe_close(stdout_fd);
-    waitpid(pid, NULL, 0);
+    while (waitpid(pid, NULL, 0) < 0 && errno == EINTR)
+      ;
     a[BUFFERED_OUTPUT_CODE_START] = FILE_READ_ERROR;
     return;
   }
@@ -331,9 +346,42 @@ void ffiexec_process_io(const char *commandIn, const long clen, char *a, const l
 struct par_handle { int in_use; int fd; pid_t pid; };
 static struct par_handle par_handles[PAR_MAX];
 
+/* Stops a child CVM and reaps it. Reaches that process only: not its own
+ * children, nor an ASP it is running. */
+static void par_stop(pid_t pid)
+{
+  kill(pid, SIGTERM);
+  while (waitpid(pid, NULL, 0) < 0 && errno == EINTR)
+    ;
+}
+
+/* At exit, stops branches that were started and never collected. */
+static void par_stop_uncollected(void)
+{
+  for (int i = 0; i < PAR_MAX; i++)
+    if (par_handles[i].in_use)
+    {
+      par_stop(par_handles[i].pid);
+      par_handles[i].in_use = 0;
+    }
+}
+
+static int par_has_free_slot(void)
+{
+  for (int i = 0; i < PAR_MAX; i++)
+    if (!par_handles[i].in_use) return 1;
+  return 0;
+}
+
 /* Returns the new handle, or -1 if the table is full. */
 static int par_put(int fd, pid_t pid)
 {
+  static int exit_handler_set = 0;
+  if (!exit_handler_set)
+  {
+    atexit(par_stop_uncollected);
+    exit_handler_set = 1;
+  }
   for (int i = 0; i < PAR_MAX; i++)
     if (!par_handles[i].in_use)
     {
@@ -385,7 +433,10 @@ static void par_free_args(char **args, int n)
  *           Input : remaining bytes ]
  * Output: [ SuccessCode : 1 byte ; Handle : 4 bytes (big-endian) ]
  * Forks a child CVM with the given arguments, writes Input to its stdin and
- * records its stdout pipe and pid under a new handle. Does not wait. */
+ * records its stdout pipe and pid under a new handle. Does not wait for the
+ * child to finish.
+ * 0xe6 (PAR_TABLE_ERROR) = the handle table is full; from collect, no branch
+ * is behind the handle. */
 void ffispawn_par_process(const char *commandIn, const long clen, char *a, const long alen)
 {
   if (a == NULL || alen < 5) return;
@@ -394,6 +445,8 @@ void ffispawn_par_process(const char *commandIn, const long clen, char *a, const
   const size_t len   = (size_t)clen;
   int          nargs = qword_to_int((unsigned char *)commandIn);
   if (nargs < 0 || nargs > PAR_MAX_ARGS) { a[0] = INPUT_DECODE_ERROR; return; }
+  /* Checked before the fork, so a full table starts no child. */
+  if (!par_has_free_slot()) { a[0] = PAR_TABLE_ERROR; return; }
 
   /* argv[0] is the executable; argv[1..nargs] are copies owned here. */
   char  *argv[PAR_MAX_ARGS + 2];
@@ -472,7 +525,7 @@ void ffispawn_par_process(const char *commandIn, const long clen, char *a, const
   if (input_len > 0 && write_all(stdin_pipe[1], input, input_len) != 0)
   {
     safe_close(stdin_pipe[1]); safe_close(stdout_pipe[0]);
-    waitpid(pid, NULL, 0);
+    par_stop(pid);
     a[0] = STDIN_WRITE_ERROR;
     return;
   }
@@ -482,7 +535,7 @@ void ffispawn_par_process(const char *commandIn, const long clen, char *a, const
   if (handle < 0)
   {
     safe_close(stdout_pipe[0]);
-    waitpid(pid, NULL, 0);
+    par_stop(pid);
     a[0] = PAR_TABLE_ERROR;
     return;
   }
