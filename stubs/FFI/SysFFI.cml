@@ -39,9 +39,10 @@ structure SysFFI = struct
 
     (**
      * c_spawn_par_process: fork a child CVM for a bpar branch with
-     * command-line arguments args and hand it input on stdin; returns at
-     * once with a handle. The child's stdout pipe and pid stay on the C side
-     * until c_collect_par_process is given that handle.
+     * command-line arguments args and hand it input on stdin; returns a
+     * handle once the child has taken the input, without waiting for it to
+     * finish. The child's stdout pipe and pid stay on the C side until
+     * c_collect_par_process is given that handle.
      *
      * Payload: [ NArgs : 4 bytes (big-endian) ;
      *            ( ArgLen : 4 bytes ; Arg : ArgLen bytes ) * NArgs ;

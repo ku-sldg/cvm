@@ -84,7 +84,8 @@ static void collect_child_output(const char *who, int stdout_fd, pid_t pid, char
   {
     DEBUG_PRINTF("%s: fdopen failed on child stdout: %s\n", who, strerror(errno));
     safe_close(stdout_fd);
-    waitpid(pid, NULL, 0);
+    while (waitpid(pid, NULL, 0) < 0 && errno == EINTR)
+      ;
     a[BUFFERED_OUTPUT_CODE_START] = FILE_READ_ERROR;
     return;
   }
@@ -432,7 +433,10 @@ static void par_free_args(char **args, int n)
  *           Input : remaining bytes ]
  * Output: [ SuccessCode : 1 byte ; Handle : 4 bytes (big-endian) ]
  * Forks a child CVM with the given arguments, writes Input to its stdin and
- * records its stdout pipe and pid under a new handle. Does not wait. */
+ * records its stdout pipe and pid under a new handle. Does not wait for the
+ * child to finish.
+ * 0xe6 (PAR_TABLE_ERROR) = the handle table is full; from collect, no branch
+ * is behind the handle. */
 void ffispawn_par_process(const char *commandIn, const long clen, char *a, const long alen)
 {
   if (a == NULL || alen < 5) return;
