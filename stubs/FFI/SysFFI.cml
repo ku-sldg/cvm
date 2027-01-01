@@ -33,6 +33,7 @@ structure SysFFI = struct
         BString.toString resp_bs
       end
       handle Exception e => raise (Exception e)
+           | FFI.Exception e => raise (Exception ("c_exec_process_io: " ^ e))
            | _ => raise (Exception "Unknown Error thrown from c_exec_process_io, likely check that the word8 array is right length that is expected and not accessing something outside of its bounds")
   end
 
