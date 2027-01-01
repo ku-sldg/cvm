@@ -73,6 +73,7 @@ structure SysFFI = struct
     fun c_collect_par_process (h : int) =
       BString.toString (FFI.buffered_call ffi_collect_par_process (BString.int_to_qword h))
       handle Exception e => raise (Exception e)
+           | FFI.Exception e => raise (Exception ("c_collect_par_process: " ^ e))
            | _ => raise (Exception "Unknown Error thrown from c_collect_par_process")
 
   end
