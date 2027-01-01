@@ -8,6 +8,7 @@
 #include <unistd.h>
 #include <sys/wait.h>
 #include <fcntl.h>
+#include <signal.h>
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
 #endif
@@ -27,9 +28,18 @@
 /**
  * Write all bytes to a file descriptor, handling partial writes.
  * Returns 0 on success, -1 on failure.
+ * SIGPIPE is ignored during the write, so a reader that is gone gives EPIPE
+ * instead of killing us; it is restored after, as children inherit "ignored".
  */
 static int write_all(int fd, const char *data, size_t len)
 {
+  struct sigaction ignore, previous;
+  memset(&ignore, 0, sizeof ignore);
+  ignore.sa_handler = SIG_IGN;
+  sigemptyset(&ignore.sa_mask);
+  int restore = (sigaction(SIGPIPE, &ignore, &previous) == 0);
+
+  int result = 0;
   size_t total_written = 0;
   while (total_written < len)
   {
@@ -39,11 +49,15 @@ static int write_all(int fd, const char *data, size_t len)
       if (errno == EINTR)
         continue; // Retry on interrupt
       DEBUG_PRINTF("write_all: write() failed: %s\n", strerror(errno));
-      return -1;
+      result = -1;
+      break;
     }
     total_written += (size_t)n;
   }
-  return 0;
+
+  if (restore)
+    sigaction(SIGPIPE, &previous, NULL);
+  return result;
 }
 
 /**
