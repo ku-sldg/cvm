@@ -111,3 +111,99 @@ void ffiget_buffer_by_id(const char *in, const long in_length, char *ret, const 
   // Retrieve the buffer and copy it to the output
   get_buffer_by_id(buffer_id, ret_length, ret);
 }
+
+/**
+ * Function to read from a FILE* stream until EOF via buffered I/O.
+ * Returns:
+ *
+ * 0x00 = Success
+ * 0xe0 = Buffer overflow (should not happen with proper sizing)
+ * 0xed = Failed to read from file properly
+ * 0xee = Buffer reallocation error
+ * 0xef = Failed to allocate initial buffer
+ *
+ * Note: On error, *buffer is set to NULL and any allocated memory is freed.
+ */
+uint8_t read_until_eof(FILE *file, size_t INITIAL_BUFFER_SIZE, char **buffer, size_t *total_read)
+{
+  // Input validation
+  if (file == NULL || buffer == NULL || total_read == NULL)
+  {
+    DEBUG_PRINTF("read_until_eof: Invalid input parameters\n");
+    if (buffer != NULL)
+      *buffer = NULL;
+    if (total_read != NULL)
+      *total_read = 0;
+    return FAILED_TO_ALLOCATE_BUFFER;
+  }
+
+  // Ensure minimum buffer size
+  if (INITIAL_BUFFER_SIZE < 64)
+  {
+    INITIAL_BUFFER_SIZE = 64;
+  }
+
+  size_t buffer_size = INITIAL_BUFFER_SIZE;
+  *total_read = 0;
+  *buffer = malloc(buffer_size);
+
+  if (*buffer == NULL)
+  {
+    DEBUG_PRINTF("read_until_eof: Failed to allocate initial buffer of size %zu\n", buffer_size);
+    return FAILED_TO_ALLOCATE_BUFFER;
+  }
+
+  size_t bytes_read;
+  while ((bytes_read = fread(
+              *buffer + *total_read,         // Start writing at the start of the buffer + any offset for what we've already read
+              1,                             // Read 1 byte at a time
+              buffer_size - *total_read - 1, // Read all the way to the end of the buffer - the items already read - 1 for null terminator
+              file)) > 0)
+  {
+    *total_read += bytes_read;
+
+    // Check if we need to resize the buffer
+    if (*total_read + 1 > buffer_size)
+    {
+      // This should never happen, but just in case
+      DEBUG_PRINTF("read_until_eof: Buffer overflow detected\n");
+      free(*buffer);
+      *buffer = NULL;
+      return BUFFER_OVERFLOW;
+    }
+    else if (*total_read >= (buffer_size - 1))
+    {
+      buffer_size *= 2;
+      DEBUG_PRINTF("read_until_eof: Resizing buffer from %zu to %zu bytes\n", buffer_size / 2, buffer_size);
+      // Resize and reallocate (safely moves the ptrs)
+      char *new_buffer = realloc(*buffer, buffer_size);
+
+      // Checks if realloc fails
+      if (new_buffer == NULL)
+      {
+        DEBUG_PRINTF("read_until_eof: Failed to reallocate buffer to %zu bytes\n", buffer_size);
+        // Ptr wasn't properly moved, so we need to free the old buffer
+        free(*buffer);
+        *buffer = NULL;
+        return FAILED_TO_REALLOC_BUFFER;
+      }
+
+      // Update the buffer ptr, (realloc already freed the old buffer)
+      *buffer = new_buffer;
+    }
+  }
+
+  // Handle errors in fread
+  if (ferror(file))
+  {
+    DEBUG_PRINTF("read_until_eof: Error reading from file\n");
+    free(*buffer);
+    *buffer = NULL;
+    return FAILED_TO_READ_FILE;
+  }
+
+  // Null-terminate the buffer
+  (*buffer)[*total_read] = '\0';
+
+  return SUCCESS;
+}
