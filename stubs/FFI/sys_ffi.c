@@ -58,8 +58,8 @@ static void safe_close(int fd)
 }
 
 /**
- * Reads a child's stdout to EOF, waits for the child, and writes the buffered
- * reply for its output to 'a'. Closes stdout_fd and reaps pid on every path.
+ * Reads a child's stdout to EOF, waits for the child, and writes the
+ * buffered-output header for what it read to 'a'. Closes stdout_fd and reaps pid on every path.
  * A child that exits non-zero or is killed by a signal is FILE_CLOSE_ERROR.
  */
 static void collect_child_output(const char *who, int stdout_fd, pid_t pid, char *a, const long alen)
@@ -71,7 +71,7 @@ static void collect_child_output(const char *who, int stdout_fd, pid_t pid, char
     DEBUG_PRINTF("%s: fdopen failed on child stdout: %s\n", who, strerror(errno));
     safe_close(stdout_fd);
     waitpid(pid, NULL, 0);
-    a[0] = FILE_READ_ERROR;
+    a[BUFFERED_OUTPUT_CODE_START] = FILE_READ_ERROR;
     return;
   }
 
@@ -94,7 +94,7 @@ static void collect_child_output(const char *who, int stdout_fd, pid_t pid, char
   {
     DEBUG_PRINTF("%s: waitpid failed: %s\n", who, strerror(errno));
     free(buffer);
-    a[0] = FILE_READ_ERROR;
+    a[BUFFERED_OUTPUT_CODE_START] = FILE_READ_ERROR;
     return;
   }
 
@@ -102,7 +102,7 @@ static void collect_child_output(const char *who, int stdout_fd, pid_t pid, char
   {
     DEBUG_PRINTF("%s: Child failed with wait status %d\n", who, status);
     free(buffer);
-    a[0] = FILE_CLOSE_ERROR;
+    a[BUFFERED_OUTPUT_CODE_START] = FILE_CLOSE_ERROR;
     return;
   }
 
@@ -110,11 +110,11 @@ static void collect_child_output(const char *who, int stdout_fd, pid_t pid, char
   {
     DEBUG_PRINTF("%s: Error reading child output: %d\n", who, out_code);
     free(buffer);
-    a[0] = (char)out_code;
+    a[BUFFERED_OUTPUT_CODE_START] = (char)out_code;
     return;
   }
 
-  publish_buffer(buffer, output_length, a, alen);
+  set_new_buffer_with_header(buffer, output_length, a, alen);
 }
 
 /**
@@ -150,7 +150,7 @@ static void collect_child_output(const char *who, int stdout_fd, pid_t pid, char
 void ffiexec_process_io(const char *commandIn, const long clen, char *a, const long alen)
 {
   const uint8_t RESPONSE_CODE_START = 0;
-  const uint8_t HEADER_LENGTH = BUFFER_REPLY_LENGTH;
+  const uint8_t HEADER_LENGTH = BUFFERED_OUTPUT_HEADER_LENGTH;
 
   const uint8_t INPUT_PATH_LEN_SIZE = 4; // 4 bytes for process path length
 
@@ -316,7 +316,7 @@ void ffiexec_process_io(const char *commandIn, const long clen, char *a, const l
   // Close write end → sends EOF to the child's stdin
   safe_close(stdin_pipe[1]);
 
-  // ---------- Read child's stdout, wait for it, and reply ----------
+  // ---------- Read child's stdout, wait for it, and write the output header ----------
   collect_child_output("ffiexec_process_io", stdout_pipe[0], pid, a, alen);
 }
 
@@ -498,7 +498,7 @@ void ffispawn_par_process(const char *commandIn, const long clen, char *a, const
 void fficollect_par_process(const char *commandIn, const long clen, char *a, const long alen)
 {
   const uint8_t RESPONSE_CODE_START = 0;
-  const uint8_t HEADER_LENGTH       = BUFFER_REPLY_LENGTH;
+  const uint8_t HEADER_LENGTH       = BUFFERED_OUTPUT_HEADER_LENGTH;
 
   if (commandIn == NULL || a == NULL || alen < HEADER_LENGTH || clen < 4)
   {

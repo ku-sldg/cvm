@@ -226,14 +226,15 @@ uint8_t read_until_eof(FILE *file, size_t INITIAL_BUFFER_SIZE, char **buffer, si
 
 /**
  * Hands a malloc'd buffer of [length] bytes to the registry and writes the
- * reply header for it. Takes ownership: the buffer is freed on any failure.
+ * buffered-output header for it to [out]. Takes ownership: the buffer is
+ * freed on any failure.
  * Returns the status code it wrote.
  */
-uint8_t publish_buffer(char *buffer, size_t length, char *reply, const long reply_length)
+uint8_t set_new_buffer_with_header(char *buffer, size_t length, char *out, const long out_length)
 {
-  if (reply == NULL || reply_length < BUFFER_REPLY_LENGTH)
+  if (out == NULL || out_length < BUFFERED_OUTPUT_HEADER_LENGTH)
   {
-    DEBUG_PRINTF("publish_buffer: Reply buffer too small for the header\n");
+    DEBUG_PRINTF("set_new_buffer_with_header: Output buffer too small for the header\n");
     free(buffer);
     return INSUFFICIENT_OUTPUT;
   }
@@ -255,15 +256,15 @@ uint8_t publish_buffer(char *buffer, size_t length, char *reply, const long repl
 
   if (code != SUCCESS)
   {
-    DEBUG_PRINTF("publish_buffer: Failed with status %d\n", code);
+    DEBUG_PRINTF("set_new_buffer_with_header: Failed with status %d\n", code);
     free(buffer);
-    reply[0] = (char)code;
+    out[BUFFERED_OUTPUT_CODE_START] = (char)code;
     return code;
   }
 
-  reply[0] = SUCCESS;
-  int_to_qword((int)length, (unsigned char *)&reply[1]);
-  int_to_qword(buffer_id, (unsigned char *)&reply[5]);
-  DEBUG_PRINTF("publish_buffer: Stored %zu bytes in buffer %d\n", length, buffer_id);
+  out[BUFFERED_OUTPUT_CODE_START] = SUCCESS;
+  int_to_qword((int)length, (unsigned char *)&out[BUFFERED_OUTPUT_LENGTH_START]);
+  int_to_qword(buffer_id, (unsigned char *)&out[BUFFERED_OUTPUT_BUFFER_ID_START]);
+  DEBUG_PRINTF("set_new_buffer_with_header: Stored %zu bytes in buffer %d\n", length, buffer_id);
   return SUCCESS;
 }
