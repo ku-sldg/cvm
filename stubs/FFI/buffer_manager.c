@@ -15,9 +15,14 @@
 #error "NUM_BUFFERS must be less than 2^(BUFFER_HEADER_SIZE * 8)"
 #endif
 
-static void *buffer_registry[NUM_BUFFERS]; // Simple buffer registry
+// A registered buffer and the number of bytes allocated for it
+struct buffer_entry
+{
+  char *data;
+  size_t length;
+};
 
-static int next_buffer_id = 0;
+static struct buffer_entry buffer_registry[NUM_BUFFERS]; // Simple buffer registry
 
 void get_buffer_by_id(const int buffer_id, const long length, char *out_buffer)
 {
@@ -29,7 +34,7 @@ void get_buffer_by_id(const int buffer_id, const long length, char *out_buffer)
   }
 
   // Next, try to retrieve the buffer
-  void *buffer_entry = buffer_registry[buffer_id];
+  char *buffer_entry = buffer_registry[buffer_id].data;
   if (buffer_entry == NULL)
   {
     DEBUG_PRINTF("get_buffer_by_id: No buffer found for ID %d\n", buffer_id);
@@ -43,13 +48,23 @@ void get_buffer_by_id(const int buffer_id, const long length, char *out_buffer)
     return;
   }
 
-  DEBUG_PRINTF("get_buffer_by_id: Copying %zu bytes from buffer ID %d\n", length, buffer_id);
-  memcpy(out_buffer, buffer_entry, length);
-  DEBUG_PRINTF("get_buffer_by_id: Successfully copied data to output buffer\n");
+  // Never read past what was stored; a bad request still releases the buffer
+  if (length < 0 || (size_t)length > buffer_registry[buffer_id].length)
+  {
+    DEBUG_PRINTF("get_buffer_by_id: Requested %ld bytes from buffer ID %d of %zu bytes\n",
+                 length, buffer_id, buffer_registry[buffer_id].length);
+  }
+  else
+  {
+    DEBUG_PRINTF("get_buffer_by_id: Copying %ld bytes from buffer ID %d\n", length, buffer_id);
+    memcpy(out_buffer, buffer_entry, (size_t)length);
+    DEBUG_PRINTF("get_buffer_by_id: Successfully copied data to output buffer\n");
+  }
   // Free the old buffer
   free(buffer_entry);
   buffer_entry = NULL;
-  buffer_registry[buffer_id] = NULL; // Clear the registry entry
+  buffer_registry[buffer_id].data = NULL; // Clear the registry entry
+  buffer_registry[buffer_id].length = 0;
 }
 
 int find_first_free_buffer()
@@ -57,7 +72,7 @@ int find_first_free_buffer()
   // Iterate through the buffer registry to find the first free slot
   for (int i = 0; i < NUM_BUFFERS; i++)
   {
-    if (buffer_registry[i] == NULL)
+    if (buffer_registry[i].data == NULL)
     {
       DEBUG_PRINTF("find_first_free_buffer: Found free buffer at ID %d\n", i);
       return i; // Return the index of the first free buffer
@@ -85,8 +100,9 @@ int set_new_buffer(const long length, char *const buffer)
     return -2; // Error code for no free buffers
   }
 
-  // Allocate memory for the new buffer
-  buffer_registry[next_buffer_id] = buffer;
+  // Record the buffer and how many bytes it holds
+  buffer_registry[next_buffer_id].data = buffer;
+  buffer_registry[next_buffer_id].length = (size_t)length;
 
   DEBUG_PRINTF("set_new_buffer: Successfully allocated new buffer with ID %d and size %ld\n", next_buffer_id, length);
 
